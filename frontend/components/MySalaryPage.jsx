@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { get } from '../lib/api';
 import { punchCells } from '../lib/punchView';
+import { offInfo } from '../lib/offDays';
 
 // Apni salary (mobile-friendly cards, slip jaisa table nahi) - sirf dekhne ke liye (koi edit / save nahi). Server token ke user ki hi salary deta hai.
 const MONTH_DAYS = 30;
@@ -18,6 +19,31 @@ const lateText = (m) => { m = Number(m || 0); return m > 0 ? (m >= 60 ? Math.flo
 
 const inTone=(x)=>(!x.first_in||x.status==='Absent')?undefined:(Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:700}:{color:'#1e8e3e',fontWeight:700});
 const rowTint=(x)=>(!x.first_in||x.status==='Absent')?undefined:{background:Number(x.late_minutes)>0?'rgba(192,57,43,.12)':'rgba(30,142,58,.12)'};
+
+const SUN_BG = 'rgba(142,68,173,.18)', HOL_BG = 'rgba(230,126,34,.22)', ABS_BG = 'rgba(192,57,43,.16)';
+const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+
+// Mahine ke saare din: attendance wale din + Sunday/Weekly off/Holiday (alag rang) + baaki bina punch ke din Absent (laal).
+const buildDays = (month, rows, emp, off) => {
+  const [y, m] = String(month).split('-').map(Number);
+  if (!y || !m) return [];
+  const n = new Date(y, m, 0).getDate(), today = todayIST(), jd = dateText(emp && emp.joining_date);
+  const byDate = {}; rows.forEach((r) => { byDate[dateText(r.work_date)] = r; });
+  const out = [];
+  for (let i = 1; i <= n; i++) {
+    const k = `${y}-${String(m).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(jd) && k < jd) continue;
+    const info = offInfo(emp || {}, k, off || {});
+    const isSun = new Date(k + 'T00:00:00Z').getUTCDay() === 0;
+    const kind = info.startsWith('Holiday') ? 'hol' : (isSun || info) ? 'off' : '';
+    const label = kind === 'hol' ? info : kind === 'off' ? (isSun ? 'Sunday' : info) : '';
+    const row = byDate[k];
+    if (row) out.push({ key: k, row, kind, label });
+    else if (kind) out.push({ key: k, row: null, kind, label });
+    else if (k <= today) out.push({ key: k, row: null, kind: 'abs', label: 'Absent' });
+  }
+  return out;
+};
 
 export function MySalaryPage() {
   const [tab, setTab] = useState('salary');
@@ -110,15 +136,22 @@ export function MySalaryPage() {
       const rows = att?.attendance || [];
       const days = rows.reduce((a, r) => a + (r.status === 'Present' ? 1 : r.status === 'Half Day' ? 0.5 : 0), 0);
       const lateDays = rows.filter((r) => Number(r.late_minutes) > 0).length;
+      const allDays = buildDays(attMonth, rows, data.employee, att?.off);
+      const absentDays = allDays.filter((d) => d.kind === 'abs').length;
       return <div className="card">
         <div style={{ display: 'flex', gap: 16, alignItems: 'flex-end', flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <div><strong style={{ fontSize: 18 }}>{data.employee.name}</strong><div className="muted">{data.employee.employee_code} · {data.employee.department || '-'}</div></div>
           <div className="field" style={{ minWidth: 200 }}><label>Mahina</label><input type="month" value={attMonth} onChange={(e) => e.target.value && setAttMonth(e.target.value)} /></div>
         </div>
-        <div className="muted" style={{ margin: '10px 0' }}>Present: <strong>{days}</strong> din · Late: <strong>{lateDays}</strong> din · Work: <strong>{rows.reduce((a, r) => a + num(r.work_hours), 0).toFixed(2)}</strong> hr · OT: <strong>{rows.reduce((a, r) => a + num(r.overtime_hours), 0).toFixed(2)}</strong> hr</div>
+        <div className="muted" style={{ margin: '10px 0' }}>Present: <strong>{days}</strong> din · Late: <strong>{lateDays}</strong> din · Absent: <strong style={{ color: absentDays > 0 ? '#c0392b' : undefined }}>{absentDays}</strong> din · Work: <strong>{rows.reduce((a, r) => a + num(r.work_hours), 0).toFixed(2)}</strong> hr · OT: <strong>{rows.reduce((a, r) => a + num(r.overtime_hours), 0).toFixed(2)}</strong> hr</div>
         <div className="tableWrap" style={{ overflow: 'auto' }}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Work Hrs</th><th>OT Hrs</th></tr></thead><tbody>
-          {rows.map((x) => <tr key={dateText(x.work_date)} style={rowTint(x)}><td>{dmy(x.work_date)}</td><td>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x, timeIST).inCell}</td><td>{punchCells(x, timeIST).outCell}</td><td style={inTone(x)}>{x.status}</td><td style={Number(x.late_minutes) > 0 ? { color: '#c0392b', fontWeight: 600 } : undefined}>{lateText(x.late_minutes)}</td><td>{num(x.work_hours).toFixed(2)}</td><td>{num(x.overtime_hours).toFixed(2)}</td></tr>)}
-          {!rows.length && <tr><td colSpan="8" className="muted">{att ? 'Is mahine ki attendance nahi mili.' : 'Loading…'}</td></tr>}
+          {allDays.map(({ key, row: x, kind, label }) => {
+            const clr = kind === 'hol' ? '#e67e22' : kind === 'off' ? '#8e44ad' : '#c0392b';
+            const bg = kind === 'hol' ? HOL_BG : kind === 'off' ? SUN_BG : ABS_BG;
+            if (!x) return <tr key={key} style={{ background: bg }}><td>{dmy(key)}</td><td style={{ color: clr, fontWeight: 700 }}>{dow(key)}</td><td colSpan="6" style={{ color: clr, fontWeight: 700 }}>{label}</td></tr>;
+            return <tr key={key} style={kind ? { background: bg } : rowTint(x)}><td>{dmy(x.work_date)}</td><td style={kind ? { color: clr, fontWeight: 700 } : undefined}>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x, timeIST).inCell}</td><td>{punchCells(x, timeIST).outCell}</td><td style={inTone(x)}>{x.status}{kind && <span style={{ color: clr, fontWeight: 600 }}> ({label})</span>}</td><td style={Number(x.late_minutes) > 0 ? { color: '#c0392b', fontWeight: 600 } : undefined}>{lateText(x.late_minutes)}</td><td>{num(x.work_hours).toFixed(2)}</td><td>{num(x.overtime_hours).toFixed(2)}</td></tr>;
+          })}
+          {!allDays.length && <tr><td colSpan="8" className="muted">{att ? 'Is mahine ki attendance nahi mili.' : 'Loading…'}</td></tr>}
         </tbody></table></div>
       </div>;
     })()}

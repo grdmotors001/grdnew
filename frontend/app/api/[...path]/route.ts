@@ -1097,12 +1097,15 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
     if(p==="hr/my-attendance"){
       if(a.scope!=="staff")return Response.json({error:"Staff access required."},{status:403});
       const uid=idOf(a.sub);
-      const emp=(await pool.query("SELECT id,employee_code,name,department,location FROM hr_employee WHERE active=true AND (user_id=$1 OR (user_id IS NULL AND lower(btrim(employee_code))=lower(btrim($2)))) ORDER BY (user_id=$1) DESC NULLS LAST,id LIMIT 1",[uid,String(a.username||"")])).rows[0];
+      const emp=(await pool.query("SELECT id,employee_code,name,department,location,to_char(joining_date,'YYYY-MM-DD') AS joining_date FROM hr_employee WHERE active=true AND (user_id=$1 OR (user_id IS NULL AND lower(btrim(employee_code))=lower(btrim($2)))) ORDER BY (user_id=$1) DESC NULLS LAST,id LIMIT 1",[uid,String(a.username||"")])).rows[0];
       if(!emp)return Response.json({linked:false,employee:null,attendance:[]});
       let month=String(new URL(req.url).searchParams.get("month")||"").trim();
       if(!/^\d{4}-\d{2}$/.test(month))month=new Date().toISOString().slice(0,7);
       const r=await pool.query("SELECT work_date,first_in,last_out,status,work_hours,overtime_hours,late_minutes,single_punch,punch_count FROM hr_attendance WHERE employee_id=$1 AND to_char(work_date,'YYYY-MM')=$2 ORDER BY work_date ASC",[emp.id,month]);
-      return Response.json({linked:true,month,employee:emp,attendance:r.rows});
+      // Weekly off + holidays (is employee ke department/location ke), taaki sab din (holiday/Sunday/absent) dikha sakein.
+      const wo=await pool.query("SELECT department,days FROM hr_weekly_off ORDER BY department");
+      const hol=await pool.query("SELECT to_char(holiday_date,'YYYY-MM-DD') AS holiday_date,name,location FROM hr_holiday WHERE to_char(holiday_date,'YYYY-MM')=$1 ORDER BY holiday_date",[month]);
+      return Response.json({linked:true,month,employee:emp,attendance:r.rows,off:{weekly_off:wo.rows,holidays:hol.rows}});
     }
     // Employee Home: sirf wo login jo employee se juda hai aur jiske paas koi module right nahi (employee_mode). Baaki users ko normal rights wale tabs milte hain.
     if(p==="hr/employee-home"){
