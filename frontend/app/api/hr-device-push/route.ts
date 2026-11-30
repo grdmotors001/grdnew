@@ -22,14 +22,21 @@ export async function POST(req: Request) {
   }
   const b: any = await req.json().catch(() => ({}));
   const loc = String(b.location || "").trim();
-  const create = b.create_missing === true;
+  // Auto-create: tool ke create_missing=true se, YA Vercel env BIOMAX_AUTO_CREATE=1 se (tool false bheje tab bhi).
+  const create = b.create_missing === true || process.env.BIOMAX_AUTO_CREATE === "1";
+  // Match me space / capital-small / leading zero ka farak na pade (jaise "05" == "5", "Factory" == "factory ").
+  const norm = (v: any) => String(v ?? "").trim();
+  const normId = (v: any) => { const s = norm(v); return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s.toLowerCase(); };
+  const normLoc = (v: any) => norm(v).toLowerCase();
+  // Naya employee tabhi banao jab uski koi punch pichhle 7 din me ho (purani/hata di gayi IDs se junk employee na bane).
+  const cutoff = new Date(Date.now() + 19800000 - 7 * 86400000).toISOString().slice(0, 10);
   const punches: any[] = Array.isArray(b.punches) ? b.punches : [];
   if (!punches.length) return Response.json({ success: true, imported_days: 0, note: "no punches" });
 
   // employee -> date -> [times]
   const map = new Map<string, Map<string, string[]>>();
   for (const p of punches) {
-    const code = String(p.code || "").trim();
+    const code = normId(p.code);
     const m = String(p.time || "").match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/);
     if (!code || !m) continue;
     if (!map.has(code)) map.set(code, new Map());
@@ -43,17 +50,28 @@ export async function POST(req: Request) {
   const used = new Set(emps.map((x) => String(x.employee_code)));
   const ids: number[] = [], dates: string[] = [], ins: string[] = [], outs: string[] = [], hrs: number[] = [], sps: boolean[] = [], cnts: number[] = [];
   let matched = 0, created = 0, unknown: string[] = [];
+  const createdCodes: string[] = [];
 
   for (const [code, days] of map) {
-    let emp = emps.find((x) => String(x.machine_user_id || "") === code && String(x.location || "") === loc);
-    if (!emp && loc) emp = emps.find((x) => String(x.machine_user_id || "") === code && !String(x.location || "").trim());
+    let emp = emps.find((x) => normId(x.machine_user_id) === code && normLoc(x.location) === normLoc(loc));
+    if (!emp && loc) emp = emps.find((x) => normId(x.machine_user_id) === code && !norm(x.location));
     if (emp) matched++;
     else if (create) {
+      const latest = [...days.keys()].sort().pop() || "";
+      if (latest < cutoff) { unknown.push(code); continue; } // bahut purani punch: naya employee nahi banega
       let ec = loc ? loc + "-" + code : code, n = 2;
       while (used.has(ec)) ec = (loc ? loc + "-" + code : code) + "-" + n++;
       used.add(ec);
-      const r = await pool.query("INSERT INTO hr_employee (employee_code,name,machine_user_id,location) VALUES ($1,$2,$3,$4) RETURNING id,employee_code,machine_user_id,location", [ec, ec, code, loc || null]);
-      emp = r.rows[0]; emps.push(emp); created++;
+      try {
+        const r = await pool.query("INSERT INTO hr_employee (employee_code,name,machine_user_id,location) VALUES ($1,$2,$3,$4) RETURNING id,employee_code,machine_user_id,location", [ec, ec, code, loc || null]);
+        emp = r.rows[0]; emps.push(emp); created++; createdCodes.push(ec);
+      } catch (_) {
+        // dusri sync request ne wahi employee abhi bana diya ho to wahi use karo (duplicate nahi banega)
+        const again = (await pool.query("SELECT id,employee_code,machine_user_id,location FROM hr_employee")).rows as any[];
+        emp = again.find((x) => normId(x.machine_user_id) === code && normLoc(x.location) === normLoc(loc));
+        if (!emp) { unknown.push(code); continue; }
+        emps.push(emp); matched++;
+      }
     } else { unknown.push(code); continue; }
 
     for (const [date, times] of days) {
@@ -77,5 +95,5 @@ export async function POST(req: Request) {
       [ids, dates, ins, outs, hrs, sps, cnts]
     );
   }
-  return Response.json({ success: true, imported_days: ids.length, matched, created, unknown_machine_ids: unknown });
+  return Response.json({ success: true, imported_days: ids.length, matched, created, created_employees: createdCodes, unknown_machine_ids: unknown });
 }
