@@ -56,6 +56,9 @@ export function HRAttendancePage() {
   const [attSearch,setAttSearch]=useState('');
   const [attTab,setAttTab]=useState('present');
   const [attDept,setAttDept]=useState('');
+  const [refreshing,setRefreshing]=useState(false);
+  const [recalcBusy,setRecalcBusy]=useState(false);
+  const [attMsg,setAttMsg]=useState('');
   const [attLoc,setAttLoc]=useState('');
   const [attDay,setAttDay]=useState(()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'}));
   const [punchRows,setPunchRows]=useState([]);
@@ -119,11 +122,11 @@ export function HRAttendancePage() {
   const load=async()=>{
     setError('');
     try {
-      const e=await get('/hr/employees'); setEmployees(e.employees||[]);
+      const e=await get('/hr/employees',{noClientCache:true}); setEmployees(e.employees||[]);
       if(tab==='employees'){ try{ const u=await get('/users'); setUsers(u.rows||u.data||u.items||[]); }catch(_){ setUsers([]); } }
       if(tab==='employees'){ try{ const t=await get('/hr/department-timings'); setTimings(t.timings||[]); }catch(_){} try{ const o=await get('/hr/outlets'); setOutlets(o.outlets||[]); }catch(_){} }
-      if(tab==='attendance'||tab==='salary'){ const a=await get('/hr/attendance?month='+month); setAttendance(a.attendance||[]); }
-      if(tab==='salary'){ const s=await get('/hr/salary?month='+month); setSalaries(s.salaries||[]); }
+      if(tab==='attendance'||tab==='salary'){ const a=await get('/hr/attendance?month='+month,{noClientCache:true}); setAttendance(a.attendance||[]); }
+      if(tab==='salary'){ const s=await get('/hr/salary?month='+month,{noClientCache:true}); setSalaries(s.salaries||[]); }
       if(tab==='outlets'){ const o=await get('/hr/outlets'); setOutlets(o.outlets||[]); setOutEdit({}); }
       if(tab==='punches'){ const r=await get('/hr/punch-log?from='+punchFrom+'&to='+punchTo); setPunchRows(r.rows||[]); }
       if(tab==='timing'){ const t=await get('/hr/department-timings'); setTimings(t.timings||[]); setTimeEdit({}); }
@@ -215,11 +218,29 @@ export function HRAttendancePage() {
     try { await post('/hr/department-timings',{department:dept,start_time,grace_minutes:Number(grace_minutes||0),office_hours:Number(office_hours||0),ot_start_after:Number(ot_start_after||0),half_day_min:Number(half_day_min||0),full_day_min:Number(full_day_min||0)}); setNotice(`${dept}: duty time save ho gaya, late aur OT dobara nikal diya gaya. Salary me naya OT lene ke liye Salary tab me "Process Salary" dobara chalayein.`); await load(); }
     catch(err){ setError(err.message); } finally{ setBusy(false); }
   };
-  const addDept=()=>{ const d=newDept.trim(); if(!d||timings.some(x=>x.department.toLowerCase()===d.toLowerCase())) return; setTimings([...timings,{department:d,start_time:'',grace_minutes:0,office_hours:0,ot_start_after:0,half_day_min:0,full_day_min:0}]); setNewDept(''); };
-  const recalc=async()=>{
+  const renameDept=async(d)=>{
+    const n=window.prompt('"'+d+'" ka naya naam:',d); if(n===null) return;
+    const name=n.trim(); if(!name||name===d) return;
     setBusy(true); setError(''); setNotice('');
-    try { await post('/hr/attendance/recalc',{month}); setNotice('Late dobara nikal diya gaya.'); await load(); }
-    catch(err){ setError(err.message); } finally{ setBusy(false); }
+    try{ await post('/hr/department-timings/rename',{old:d,name}); setNotice(d+' → '+name+': naam badal diya (employees me bhi).'); await load(); }
+    catch(err){ setError(err.message||'Rename nahi hua.'); } finally{ setBusy(false); }
+  };
+  const deleteDept=async(d)=>{
+    if(!window.confirm('"'+d+'" department delete karein? Iski timing aur weekly off setting hat jayegi. (Jis department me employee hain use delete nahi kar sakte.)')) return;
+    setBusy(true); setError(''); setNotice('');
+    try{ await post('/hr/department-timings/delete',{department:d}); setNotice(d+': delete ho gaya.'); await load(); }
+    catch(err){ setError(err.message||'Delete nahi hua.'); } finally{ setBusy(false); }
+  };
+  const addDept=()=>{ const d=newDept.trim(); if(!d||timings.some(x=>x.department.toLowerCase()===d.toLowerCase())) return; setTimings([...timings,{department:d,start_time:'',grace_minutes:0,office_hours:0,ot_start_after:0,half_day_min:0,full_day_min:0}]); setNewDept(''); };
+  const nowText=()=>new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Kolkata'});
+  const refresh=async()=>{
+    setRefreshing(true); setAttMsg('');
+    try { await load(); setAttMsg('Refresh ho gaya • '+nowText()); } finally { setRefreshing(false); }
+  };
+  const recalc=async()=>{
+    setRecalcBusy(true); setError(''); setNotice(''); setAttMsg('');
+    try { await post('/hr/attendance/recalc',{month},{timeoutMs:120000}); await load(); setAttMsg(month+': late dobara nikal diya • '+nowText()); setNotice('Late dobara nikal diya gaya.'); }
+    catch(err){ setError(err.message||'Late dobara nahi nikal paye.'); } finally{ setRecalcBusy(false); }
   };
 
   const openAttendance=async(x)=>{
@@ -279,7 +300,7 @@ export function HRAttendancePage() {
     w.document.close();
   };
 
-  const tabName={dashboard:'Dashboard',employees:'Employees',attendance:'Attendance',punches:'Outlet Punches',outlets:'Outlets',timing:'Dept Timing',offs:'Off / Holiday',salary:'Salary'};
+  const tabName={dashboard:'Dashboard',employees:'Employees',attendance:'Attendance',punches:'Outlet Punches',outlets:'Outlets',timing:'Department',offs:'Off / Holiday',salary:'Salary'};
   const makeLogin=async(e)=>{
     setError(''); setNotice('');
     const pw=window.prompt((e.user_id?'Naya password':'Login password')+' likhein ('+e.name+', login = mobile '+(e.mobile||'-')+'):');
@@ -290,9 +311,19 @@ export function HRAttendancePage() {
   const saveOutlet=async(o,extra)=>{
     try{
       const e={...(outEdit[o.id]||{}),...(extra||{})};
-      await post('/hr/outlets/save',{id:o.id,name:o.name,latitude:e.latitude??o.latitude,longitude:e.longitude??o.longitude,radius_m:e.radius_m??o.radius_m,active:o.active});
-      setNotice(o.name+': save ho gaya.'); await load();
+      await post('/hr/outlets/save',{id:o.id,name:e.name??o.name,latitude:e.latitude??o.latitude,longitude:e.longitude??o.longitude,radius_m:e.radius_m??o.radius_m,active:e.active??o.active});
+      setNotice((e.name??o.name)+': save ho gaya.'); await load();
     }catch(err){ setError(err.message||'Outlet save nahi hua.'); }
+  };
+  const renameOutlet=(o)=>{
+    const n=window.prompt('"'+o.name+'" ka naya naam:',o.name); if(n===null) return;
+    const name=n.trim(); if(!name||name===o.name) return;
+    saveOutlet(o,{name});
+  };
+  const toggleOutlet=(o)=>{
+    const off=o.active!==false;
+    if(off&&!window.confirm('"'+o.name+'" disable karein? Is outlet ke employees ka punch band ho jayega (dobara Enable kar sakte hain).')) return;
+    saveOutlet(o,{active:!off});
   };
   const setHere=(o)=>{
     if(!navigator.geolocation){ setError('Is browser me location support nahi hai.'); return; }
@@ -322,13 +353,13 @@ export function HRAttendancePage() {
     {tab==='outlets' && <div className="card tableWrap">
       <p className="muted">Har outlet ki location set karein: <strong>outlet par khade hokar</strong> "Yahan set karein" dabayein. Employee ki <strong>Location</strong> (Employees tab) outlet ke naam jaisi honi chahiye, tabhi uska punch chalega. Radius = outlet se kitni door tak punch allowed hai (meter).</p>
       <table className="table reportTable"><thead><tr><th>Outlet</th><th>Latitude</th><th>Longitude</th><th>Radius (m)</th><th>Status</th><th></th></tr></thead><tbody>
-        {outlets.map(o=>{ const e=outEdit[o.id]||{}; return <tr key={o.id}>
-          <td>{o.name}</td>
+        {outlets.map(o=>{ const e=outEdit[o.id]||{}; return <tr key={o.id} style={o.active===false?{opacity:.55}:undefined}>
+          <td>{o.name}{o.active===false&&<span style={{color:'#c0392b',fontWeight:700}}> · Disabled</span>}</td>
           <td><input style={{width:110}} value={e.latitude??(o.latitude??'')} onChange={ev=>setOutEdit({...outEdit,[o.id]:{...e,latitude:ev.target.value}})}/></td>
           <td><input style={{width:110}} value={e.longitude??(o.longitude??'')} onChange={ev=>setOutEdit({...outEdit,[o.id]:{...e,longitude:ev.target.value}})}/></td>
           <td><input type="number" style={{width:80}} value={e.radius_m??o.radius_m} onChange={ev=>setOutEdit({...outEdit,[o.id]:{...e,radius_m:ev.target.value}})}/></td>
           <td>{o.latitude!==null&&o.longitude!==null?<span style={{color:'#1e8e3e'}}>Location set</span>:<span style={{color:'#c0392b'}}>Location baaki</span>}</td>
-          <td><button className="btn primary" onClick={()=>setHere(o)}>Yahan set karein</button> <button className="btn" onClick={()=>saveOutlet(o)}>Save</button></td>
+          <td><button className="btn primary" onClick={()=>setHere(o)}>Yahan set karein</button> <button className="btn" onClick={()=>saveOutlet(o)}>Save</button> <button className="btn" onClick={()=>renameOutlet(o)}>Rename</button> <button className="btn" onClick={()=>toggleOutlet(o)}>{o.active===false?'Enable':'Disable'}</button></td>
         </tr>; })}
         {!outlets.length&&<tr><td colSpan="6" className="muted">Koi outlet nahi.</td></tr>}
       </tbody></table>
@@ -444,7 +475,7 @@ export function HRAttendancePage() {
           <div className="actions" style={{marginTop:10}}><button className="btn primary" disabled={busy} onClick={runImport}>{busy?'Importing…':'Import Karein'}</button></div>
         </div>}
       </div>
-      <div className="card tableWrap"><div className="toolbar"><div className="field"><label>Month</label><input type="month" value={month} onChange={e=>{setMonth(e.target.value); if(attDay&&attDay.slice(0,7)!==e.target.value)setAttDay('');}}/></div><div className="field"><label>Din (khali = poora mahina)</label><input type="date" value={attDay} onChange={e=>{setAttDay(e.target.value); if(e.target.value)setMonth(e.target.value.slice(0,7));}}/></div><button className="btn" onClick={load}>Refresh</button><button className="btn" disabled={busy} onClick={recalc}>Late dobara nikalein</button><div className="field"><label>Employee dhundhein</label><input value={attSearch} onChange={e=>setAttSearch(e.target.value)} placeholder="naam ya code"/></div><div className="field"><label>Department</label><select value={attDept} onChange={e=>setAttDept(e.target.value)}><option value="">Sab department</option>{attDeptOptions.map(d=><option key={d} value={d}>{d===NONE?'(Department nahi)':d}</option>)}</select></div><div className="field"><label>Location</label><select value={attLoc} onChange={e=>setAttLoc(e.target.value)}><option value="">Sab location</option>{attLocOptions.map(d=><option key={d} value={d}>{d===NONE?'(Location nahi)':d}</option>)}</select></div></div>
+      <div className="card tableWrap"><div className="toolbar"><div className="field"><label>Month</label><input type="month" value={month} onChange={e=>{setMonth(e.target.value); if(attDay&&attDay.slice(0,7)!==e.target.value)setAttDay('');}}/></div><div className="field"><label>Din (khali = poora mahina)</label><input type="date" value={attDay} onChange={e=>{setAttDay(e.target.value); if(e.target.value)setMonth(e.target.value.slice(0,7));}}/></div><button className="btn" style={{alignSelf:'flex-end'}} disabled={refreshing||recalcBusy} onClick={refresh}>{refreshing?'Refresh ho raha hai…':'Refresh'}</button><button className="btn" style={{alignSelf:'flex-end'}} disabled={refreshing||recalcBusy} onClick={recalc} title="Department timing ke hisaab se is mahine ka late / OT / half day dobara calculate hoga">{recalcBusy?'Late nikal raha hai…':'Late dobara nikalein'}</button><div className="field"><label>Employee dhundhein</label><input value={attSearch} onChange={e=>setAttSearch(e.target.value)} placeholder="naam ya code"/></div><div className="field"><label>Department</label><select value={attDept} onChange={e=>setAttDept(e.target.value)}><option value="">Sab department</option>{attDeptOptions.map(d=><option key={d} value={d}>{d===NONE?'(Department nahi)':d}</option>)}</select></div><div className="field"><label>Location</label><select value={attLoc} onChange={e=>setAttLoc(e.target.value)}><option value="">Sab location</option>{attLocOptions.map(d=><option key={d} value={d}>{d===NONE?'(Location nahi)':d}</option>)}</select></div>{attMsg&&<span className="muted" style={{alignSelf:'flex-end',paddingBottom:10,fontSize:12}}>{attMsg}</span>}</div>
         <div style={{display:'flex',gap:8,margin:'4px 0 10px'}}>
           <button className={'btn'+(attTab==='present'?' primary':'')} onClick={()=>setAttTab('present')}>Present ({presentShown.length})</button>
           <button className={'btn'+(attTab==='absent'?' primary':'')} onClick={()=>setAttTab('absent')} disabled={!attDay} title={attDay?'':'Absent dekhne ke liye din chunein'}>Absent ({absentShown.length})</button>
@@ -464,7 +495,7 @@ export function HRAttendancePage() {
 
     {tab==='offs' && <HROffHoliday/>}
     {tab==='timing' && <div className="card tableWrap">
-      <h3>Department Duty Timing</h3>
+      <h3>Department</h3>
       <p className="muted">Har department ka duty start, grace, office hours aur OT rule set karein. <strong>Late = pehla punch − (duty start + grace)</strong>; late punch din-wise gine jate hain (Attendance aur Salary me "Late Days"). <strong>Office End = duty start + office hours</strong>; Office End ke baad ka extra time <strong>tabhi OT</strong> jab wo "OT Start After" minutes ya zyada ho (jaise 30 likha to 30 min se kam extra par OT nahi). Office Hours 0 chhodne par OT punch machine ki file se hi aayega. <strong>Half Day / Full Day Min (hr)</strong>: din ke ghante (pehla punch se aakhri punch) <strong>Half Day Min se kam = Absent</strong>, <strong>Full Day Min se kam = Half Day (0.5 din)</strong>, baaki Full Day. Dono 0 ho to ye rule band hai. Save karte hi purana attendance dobara calculate ho jata hai.</p>
       <table className="table reportTable"><thead><tr><th>Department</th><th>Duty Start</th><th>Grace (min)</th><th>Office Hours</th><th>OT Start After (min)</th><th>Office End</th><th>Half Day Min (hr)</th><th>Full Day Min (hr)</th><th></th></tr></thead><tbody>
         {timings.map(t=>{ const e=timeEdit[t.department]||{}; const st=e.start_time ?? t.start_time ?? ''; const oh=num(e.office_hours ?? t.office_hours ?? 0);
@@ -477,7 +508,7 @@ export function HRAttendancePage() {
           <td>{endText}</td>
           <td><input type="number" min="0" max="24" step="0.25" style={{width:80}} value={e.half_day_min ?? t.half_day_min ?? 0} onChange={ev=>setTimeEdit({...timeEdit,[t.department]:{...e,half_day_min:ev.target.value}})}/></td>
           <td><input type="number" min="0" max="24" step="0.25" style={{width:80}} value={e.full_day_min ?? t.full_day_min ?? 0} onChange={ev=>setTimeEdit({...timeEdit,[t.department]:{...e,full_day_min:ev.target.value}})}/></td>
-          <td><button className="btn primary" disabled={busy} onClick={()=>saveTiming(t.department)}>Save</button></td></tr>; })}
+          <td style={{whiteSpace:'nowrap'}}><button className="btn primary" disabled={busy} onClick={()=>saveTiming(t.department)}>Save</button> <button className="btn" disabled={busy} onClick={()=>renameDept(t.department)}>Rename</button> <button className="btn" disabled={busy} onClick={()=>deleteDept(t.department)}>Delete</button></td></tr>; })}
         {!timings.length&&<tr><td colSpan="9" className="muted">Abhi koi department nahi. Employees me Department bharein ya neeche naya department jodein.</td></tr>}
       </tbody></table>
       <div className="toolbar" style={{marginTop:12}}><div className="field"><label>Naya department</label><input value={newDept} onChange={e=>setNewDept(e.target.value)} placeholder="jaise Sales"/></div><button className="btn" onClick={addDept}>Jodein</button></div>

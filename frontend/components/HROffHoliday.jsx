@@ -12,6 +12,7 @@ export function HROffHoliday() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [hf, setHf] = useState({ holiday_date: '', name: '', location: '' });
+  const [imp, setImp] = useState(null); // { name, rows, errors }
 
   const load = async () => {
     setError('');
@@ -45,6 +46,26 @@ export function HROffHoliday() {
     try { await post('/hr/holidays', hf); setHf({ holiday_date: '', name: '', location: '' }); await load(); setMsg('Holiday jod diya.'); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
+  const pickHolidayFile = async (ev) => {
+    const f = ev.target.files?.[0]; setImp(null); setError(''); setMsg('');
+    if (!f) return;
+    try {
+      const { parseHolidayFile } = await import('../lib/holidayImport');
+      const r = parseHolidayFile(await f.arrayBuffer());
+      const canon = {}; locs.forEach((l) => { canon[l.toLowerCase()] = l; });
+      setImp({ name: f.name, errors: r.errors, rows: r.rows.map((x) => ({ ...x, location: x.location ? (canon[x.location.toLowerCase()] || x.location) : '' })) });
+    } catch (err) { setError(err.message || 'File padh nahi paye.'); }
+  };
+  const runHolidayImport = async () => {
+    if (!imp?.rows?.length) return;
+    setBusy(true); setError(''); setMsg('');
+    try {
+      const r = await post('/hr/holidays/import', { rows: imp.rows }, { timeoutMs: 60000 });
+      setMsg(`${r.added} holiday jud gaye` + (r.skipped ? `, ${r.skipped} pehle se the (chhod diye)` : '') + '.');
+      setImp(null); await load();
+    } catch (err) { setError(err.message || 'Import nahi hua.'); } finally { setBusy(false); }
+  };
+  const sampleFile = async () => { const { downloadHolidaySample } = await import('../lib/holidayImport'); downloadHolidaySample(); };
   const delHoliday = async (h) => {
     if (!window.confirm(h.name + ' (' + h.holiday_date + ') hata dein?')) return;
     setBusy(true); setError('');
@@ -74,6 +95,20 @@ export function HROffHoliday() {
         <div className="field"><label>Holiday ka naam</label><input value={hf.name} placeholder="jaise Diwali" onChange={e => setHf({ ...hf, name: e.target.value })} /></div>
         <div className="field"><label>Location</label><select value={hf.location} onChange={e => setHf({ ...hf, location: e.target.value })}><option value="">Sab locations</option>{locs.map(l => <option key={l} value={l}>{l}</option>)}</select></div>
         <button className="btn primary" disabled={busy || !hf.holiday_date || !hf.name.trim()} onClick={addHoliday}>Holiday jodein</button>
+      </div>
+      <div style={{ border: '1px dashed var(--line)', borderRadius: 12, padding: '10px 12px', marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, marginBottom: 6 }}>Excel se holiday import</div>
+        <div className="muted" style={{ marginBottom: 8, fontSize: 13 }}>Columns: <strong>Date</strong> | <strong>Holiday</strong> (naam) | <strong>Location</strong> (khali ya All = sab locations). Date dd-mm-yyyy ya Excel date dono chalegi. Jo holiday pehle se hai wo dobara nahi judega. <a href="#" onClick={(e) => { e.preventDefault(); sampleFile(); }}>Sample Excel download</a></div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input type="file" accept=".xlsx,.xls,.csv" onChange={pickHolidayFile} />
+          <button className="btn primary" disabled={busy || !imp?.rows?.length} onClick={runHolidayImport}>{imp ? `Import karein (${imp.rows.length})` : 'Import karein'}</button>
+        </div>
+        {imp && <div style={{ marginTop: 8, fontSize: 13 }}>
+          <div>{imp.name}: <strong>{imp.rows.length}</strong> holiday mile{imp.errors.length ? <>, <strong style={{ color: '#c0392b' }}>{imp.errors.length}</strong> line chhodi</> : ''}.</div>
+          {imp.rows.slice(0, 5).map((r, i) => <div key={i} className="muted">{r.holiday_date.split('-').reverse().join('-')} · {r.name} · {r.location || 'Sab'}</div>)}
+          {imp.rows.length > 5 && <div className="muted">… aur {imp.rows.length - 5}</div>}
+          {imp.errors.slice(0, 5).map((e, i) => <div key={i} style={{ color: '#c0392b' }}>{e}</div>)}
+        </div>}
       </div>
       <table className="table reportTable"><thead><tr><th>Date</th><th>Holiday</th><th>Location</th><th></th></tr></thead><tbody>
         {data.holidays.map(h => <tr key={h.id}><td>{String(h.holiday_date).slice(0, 10).split('-').reverse().join('-')}</td><td>{h.name}</td><td>{h.location || 'Sab'}</td><td><button className="btn" disabled={busy} onClick={() => delHoliday(h)}>Hatayein</button></td></tr>)}

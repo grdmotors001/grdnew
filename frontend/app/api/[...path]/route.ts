@@ -1876,6 +1876,20 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       await pool.query("DELETE FROM hr_holiday WHERE id=$1",[idOf(b.id)]);
       return Response.json({success:true});
     }
+    if(p==="hr/holidays/import"){
+      await ensureHRSchemas();
+      const list=Array.isArray(b.rows)?b.rows.slice(0,1000):[];
+      let added=0,skipped=0;
+      for(const r of list){
+        const date=String(r?.holiday_date||"").slice(0,10),name=String(r?.name||"").trim(),loc=String(r?.location||"").trim();
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!name){skipped++;continue;}
+        const ex=await pool.query("SELECT 1 FROM hr_holiday WHERE holiday_date=$1 AND lower(btrim(name))=lower($2) AND lower(COALESCE(btrim(location),''))=lower($3) LIMIT 1",[date,name,loc]);
+        if(ex.rowCount){skipped++;continue;}
+        await pool.query("INSERT INTO hr_holiday (holiday_date,name,location) VALUES ($1,$2,$3)",[date,name,loc||null]);
+        added++;
+      }
+      return Response.json({success:true,added,skipped});
+    }
     if(p==="hr/department-timings"){
       await ensureHRSchemas();
       const dept=String(b.department||"").trim(),st=String(b.start_time||"").trim();
@@ -1885,6 +1899,30 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       const oh=Math.min(24,Math.max(0,num(b.office_hours))),ota=Math.max(0,Math.floor(num(b.ot_start_after)));
       await pool.query("INSERT INTO hr_department_timing (department,start_time,grace_minutes,office_hours,ot_start_after,half_day_min,full_day_min) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (department) DO UPDATE SET start_time=EXCLUDED.start_time,grace_minutes=EXCLUDED.grace_minutes,office_hours=EXCLUDED.office_hours,ot_start_after=EXCLUDED.ot_start_after,half_day_min=EXCLUDED.half_day_min,full_day_min=EXCLUDED.full_day_min",[dept,st.padStart(5,"0"),grace,oh,ota,Math.min(24,Math.max(0,num(b.half_day_min))),Math.min(24,Math.max(0,num(b.full_day_min)))]);
       await hrRecalcLate("");
+      return Response.json({success:true});
+    }
+    if(p==="hr/department-timings/rename"){
+      await ensureHRSchemas();
+      const old=String(b.old||"").trim(),name=String(b.name||"").trim();
+      if(!old||!name)return Response.json({error:"Purana aur naya naam dono zaroori hain."},{status:400});
+      if(old.toLowerCase()!==name.toLowerCase()){
+        const ex=await pool.query("SELECT 1 FROM hr_department_timing WHERE lower(btrim(department))=lower($1) UNION SELECT 1 FROM hr_employee WHERE lower(btrim(department))=lower($1) LIMIT 1",[name]);
+        if(ex.rowCount)return Response.json({error:"Is naam ka department pehle se hai."},{status:400});
+      }
+      await pool.query("UPDATE hr_department_timing SET department=$2 WHERE lower(btrim(department))=lower($1)",[old,name]);
+      await pool.query("UPDATE hr_weekly_off SET department=$2 WHERE lower(btrim(department))=lower($1)",[old,name]);
+      await pool.query("UPDATE hr_employee SET department=$2 WHERE lower(btrim(department))=lower($1)",[old,name]);
+      await hrRecalcLate("");
+      return Response.json({success:true});
+    }
+    if(p==="hr/department-timings/delete"){
+      await ensureHRSchemas();
+      const dept=String(b.department||"").trim();
+      if(!dept)return Response.json({error:"Department zaroori hai."},{status:400});
+      const n=(await pool.query("SELECT count(*)::int AS c FROM hr_employee WHERE lower(btrim(department))=lower($1)",[dept])).rows[0].c;
+      if(n>0)return Response.json({error:"Is department me "+n+" employee hain. Pehle unka department badlein, phir delete karein."},{status:400});
+      await pool.query("DELETE FROM hr_department_timing WHERE lower(btrim(department))=lower($1)",[dept]);
+      await pool.query("DELETE FROM hr_weekly_off WHERE lower(btrim(department))=lower($1)",[dept]);
       return Response.json({success:true});
     }
     if(p==="hr/attendance/recalc"){
@@ -1945,9 +1983,22 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       if((lat!==null&&(!Number.isFinite(lat)||Math.abs(lat)>90))||(lng!==null&&(!Number.isFinite(lng)||Math.abs(lng)>180)))return Response.json({error:"Latitude/Longitude galat hai."},{status:400});
       const radius=Math.min(2000,Math.max(30,Math.round(Number(b.radius_m)||150)));
       const id=idOf(b.id);
+      let oldName="";
+      if(id){
+        oldName=String((await pool.query("SELECT name FROM hr_outlet WHERE id=$1",[id])).rows[0]?.name||"");
+        if(oldName&&oldName.toLowerCase()!==name.toLowerCase()){
+          const dup=await pool.query("SELECT 1 FROM hr_outlet WHERE lower(btrim(name))=lower($1) AND id<>$2 LIMIT 1",[name,id]);
+          if(dup.rowCount)return Response.json({error:"Is naam ka outlet pehle se hai."},{status:400});
+        }
+      }
       const r=id
         ?await pool.query("UPDATE hr_outlet SET name=$2,latitude=$3,longitude=$4,radius_m=$5,active=$6 WHERE id=$1 RETURNING *",[id,name,lat,lng,radius,b.active!==false])
         :await pool.query("INSERT INTO hr_outlet (name,latitude,longitude,radius_m) VALUES ($1,$2,$3,$4) ON CONFLICT (name) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,radius_m=EXCLUDED.radius_m RETURNING *",[name,lat,lng,radius]);
+      if(id&&oldName&&oldName!==name){
+        // Rename: employees aur holidays ki location bhi naye naam par (warna punch/holiday match toot jata hai).
+        await pool.query("UPDATE hr_employee SET location=$2 WHERE lower(btrim(location))=lower($1)",[oldName,name]);
+        await pool.query("UPDATE hr_holiday SET location=$2 WHERE lower(btrim(COALESCE(location,'')))=lower($1)",[oldName,name]);
+      }
       return Response.json({success:true,outlet:r.rows[0]});
     }
     if(p==="hr/salary/process"){
