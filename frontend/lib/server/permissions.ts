@@ -46,6 +46,8 @@ export function ensureSecuritySchema():Promise<void>{
     await pool.query("CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log(user_id,created_at DESC)");
     await pool.query("CREATE INDEX IF NOT EXISTS audit_log_module_idx ON audit_log(module_key,created_at DESC)");
     await pool.query("ALTER TABLE \"user\" ADD COLUMN IF NOT EXISTS assigned_dealer_ids jsonb NOT NULL DEFAULT '[]'::jsonb");
+    // My Profile / User Master ke profile fields (pehle se hon to kuch nahi badalta).
+    for(const [c,t] of [["full_name","text"],["mobile","text"],["email","text"],["address","text"],["date_of_birth","date"]])await pool.query(`ALTER TABLE "user" ADD COLUMN IF NOT EXISTS ${c} ${t}`);
     await pool.query("CREATE TABLE IF NOT EXISTS product_sub_group (id bigserial PRIMARY KEY, name text NOT NULL UNIQUE, active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now())");
     await pool.query("INSERT INTO product_sub_group(name) VALUES('Primary') ON CONFLICT(name) DO NOTHING");
     await pool.query("ALTER TABLE product ADD COLUMN IF NOT EXISTS sub_group_id bigint");

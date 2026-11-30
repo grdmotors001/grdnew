@@ -174,6 +174,11 @@ export function UserPage({ setActive, setOptionUserId }) {
                 if (v !== 'Salesman') { delete next.salesman_name; }
                 setForm(next);
               }} options={['Admin','Factory','Billing','Cashier','Salesman','HR','FE','DO']} />
+              <Field label="Poora naam" value={form.full_name || ''} onChange={(v) => setForm({ ...form, full_name: v })} />
+              <Field label="Mobile" value={form.mobile || ''} onChange={(v) => setForm({ ...form, mobile: v })} />
+              <Field label="Email" value={form.email || ''} onChange={(v) => setForm({ ...form, email: v })} />
+              <Field label="Janm tithi" type="date" value={form.date_of_birth ? String(form.date_of_birth).slice(0, 10) : ''} onChange={(v) => setForm({ ...form, date_of_birth: v })} />
+              <Field label="Pata" value={form.address || ''} onChange={(v) => setForm({ ...form, address: v })} />
               <Field label="Super User (unrestricted access)" type="checkbox" value={form.is_super_user}
                      onChange={(v) => setForm({ ...form, is_super_user: v })} />
               <div className="muted" style={{ gridColumn: '1 / -1', fontSize: 12 }}>
