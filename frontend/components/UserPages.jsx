@@ -24,6 +24,7 @@ export function UserPage({ setActive, setOptionUserId }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({});
+  const [profileUser, setProfileUser] = useState(null); // naam par click => profile popup
   const { busy, error, setError, run } = useAsyncAction();
 
   const load = () =>
@@ -120,7 +121,7 @@ export function UserPage({ setActive, setOptionUserId }) {
             <tbody>
               {filteredRows.map((u) => (
                 <tr key={u.id}>
-                  <td>{u.username}</td><td>{u.department || 'Admin'}</td><td>{u.is_super_user ? 'All' : (u.assigned_dealer_ids?.length || 0)}</td><td>{u.is_super_user ? 'Yes' : 'No'}</td>
+                  <td><a href="#" title="Profile dekhein" style={{ fontWeight: 600, textDecoration: 'underline', color: 'inherit' }} onClick={(ev) => { ev.preventDefault(); setProfileUser(u); }}>{u.username}</a></td><td>{u.department || 'Admin'}</td><td>{u.is_super_user ? 'All' : (u.assigned_dealer_ids?.length || 0)}</td><td>{u.is_super_user ? 'Yes' : 'No'}</td>
                   <td>{(u.is_super_user ? 'All' : ((Array.isArray(u.allowed_modules) ? u.allowed_modules : (u.allowed_modules ? String(u.allowed_modules).split(',').map((x) => x.trim()).filter(Boolean) : [])).length ? ((Array.isArray(u.allowed_modules) ? u.allowed_modules : String(u.allowed_modules).split(',').map((x) => x.trim()).filter(Boolean)).length + ' modules') : 'None set'))}</td>
                   <td style={{ display: 'flex', gap: 8 }}>
                     <button className="btn" onClick={() => { setEditingId(u.id); setForm({ ...u, password: '' }); setAssignedDealerIds(Array.isArray(u.assigned_dealer_ids) ? u.assigned_dealer_ids.map(Number) : []); setOpen(true); }}>Edit</button>
@@ -133,6 +134,22 @@ export function UserPage({ setActive, setOptionUserId }) {
           </table>
         </div>
       )}
+      {profileUser && <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }} onClick={() => setProfileUser(null)}>
+        <div className="card" style={{ maxWidth: 440, width: '92%' }} onClick={(ev) => ev.stopPropagation()}>
+          <div style={{ fontWeight: 800, fontSize: 18 }}>{profileUser.full_name || profileUser.username}</div>
+          <div className="muted" style={{ marginBottom: 10 }}>{profileUser.username} • {profileUser.department || 'Admin'}</div>
+          {[['Poora naam', profileUser.full_name], ['Mobile', profileUser.mobile], ['Email', profileUser.email], ['Janm tithi', profileUser.date_of_birth ? String(profileUser.date_of_birth).slice(0, 10).split('-').reverse().join('-') : ''], ['Pata', profileUser.address]].map(([l, v]) => (
+            <div key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '9px 0', borderBottom: '1px solid var(--line)' }}>
+              <span className="muted">{l}</span>
+              <span style={{ fontWeight: 600, textAlign: 'right', color: String(v || '').trim() ? 'inherit' : '#b7791f' }}>{String(v || '').trim() || 'Baaki'}</span>
+            </div>
+          ))}
+          <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+            <button className="btn" onClick={() => { const u = profileUser; setProfileUser(null); setEditingId(u.id); setForm({ ...u, password: '' }); setAssignedDealerIds(Array.isArray(u.assigned_dealer_ids) ? u.assigned_dealer_ids.map(Number) : []); setOpen(true); }}>Edit User</button>
+            <button className="btn" onClick={() => setProfileUser(null)}>Band karein</button>
+          </div>
+        </div>
+      </div>}
       {open && (
         <div className="modal">
           <form className="modalbox" onSubmit={save}>
