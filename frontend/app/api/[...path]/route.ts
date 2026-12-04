@@ -1891,7 +1891,7 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
         }catch(_e){}
       }
       if(!["full_name","mobile","email","gender","address","date_of_birth"].some(k=>b[k]!==undefined))return Response.json({success:true});
-      const hpMap:any={full_name:"hp_full_name",email:"hp_email",gender:"hp_gender",date_of_birth:"hp_dob",address:"hp_address"};
+      const hpMap:Record<string,string>={full_name:"hp_full_name",email:"hp_email",gender:"hp_gender",date_of_birth:"hp_dob",address:"hp_address"};
       const hv:any={};
       for(const [k,col] of Object.entries(hpMap)){ if(b[k]===undefined)continue; hv[col]=k==="date_of_birth"?(String(b[k]||"").trim().slice(0,10)||null):String(b[k]??"").trim(); }
       if(b.mobile!==undefined&&String(b.mobile||"").trim())hv.mobile=String(b.mobile).trim();
