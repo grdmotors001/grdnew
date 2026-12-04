@@ -532,6 +532,7 @@ async function ensureHRSchemas(){
   await pool.query("CREATE TABLE IF NOT EXISTS hr_salary (id bigserial PRIMARY KEY, employee_id bigint NOT NULL REFERENCES hr_employee(id) ON DELETE CASCADE, salary_month text NOT NULL, working_days numeric NOT NULL DEFAULT 0, present_days numeric NOT NULL DEFAULT 0, overtime_hours numeric NOT NULL DEFAULT 0, basic_earned numeric NOT NULL DEFAULT 0, allowances numeric NOT NULL DEFAULT 0, overtime_amount numeric NOT NULL DEFAULT 0, net_salary numeric NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'PROCESSED', UNIQUE(employee_id,salary_month))");
   await pool.query("ALTER TABLE hr_employee ADD COLUMN IF NOT EXISTS location text");
   await pool.query("ALTER TABLE hr_employee ADD COLUMN IF NOT EXISTS user_id bigint");
+  for(const c of ["hp_full_name","hp_email","hp_gender","hp_dob","hp_address"])await pool.query("ALTER TABLE hr_employee ADD COLUMN IF NOT EXISTS "+c+" text");
   await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS late_minutes integer NOT NULL DEFAULT 0");
   await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS single_punch boolean NOT NULL DEFAULT false");
   await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS late_ok boolean NOT NULL DEFAULT false");
@@ -1199,7 +1200,7 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
         if(p==="hr/employees"){
         const activeOnly=new URL(req.url).searchParams.get("active_only")==="1";
         // Employee ne My Profile me jo bhara hai (user table) wo bhi saath bhejte hain; HR/admin ko Employees tab me dikhane ke liye.
-        const r=await pool.query('SELECT e.*,to_jsonb(u)->>\'full_name\' AS profile_full_name,to_jsonb(u)->>\'mobile\' AS profile_mobile,to_jsonb(u)->>\'email\' AS profile_email,to_jsonb(u)->>\'date_of_birth\' AS profile_dob,to_jsonb(u)->>\'address\' AS profile_address FROM hr_employee e LEFT JOIN "user" u ON u.id=e.user_id OR (e.user_id IS NULL AND lower(btrim(u.username))=lower(btrim(e.employee_code))) '+(activeOnly?'WHERE e.active=true ':'')+'ORDER BY e.id DESC');
+        const r=await pool.query('SELECT e.*,COALESCE(NULLIF(e.photo_url,\'\'),to_jsonb(u)->>\'profile_photo\') AS photo_url,COALESCE(NULLIF(to_jsonb(u)->>\'full_name\',\'\'),e.hp_full_name) AS profile_full_name,to_jsonb(u)->>\'mobile\' AS profile_mobile,COALESCE(NULLIF(to_jsonb(u)->>\'email\',\'\'),e.hp_email) AS profile_email,COALESCE(NULLIF(to_jsonb(u)->>\'date_of_birth\',\'\'),e.hp_dob) AS profile_dob,COALESCE(NULLIF(to_jsonb(u)->>\'gender\',\'\'),e.hp_gender) AS profile_gender,COALESCE(NULLIF(to_jsonb(u)->>\'address\',\'\'),e.hp_address) AS profile_address FROM hr_employee e LEFT JOIN "user" u ON u.id=e.user_id OR (e.user_id IS NULL AND lower(btrim(u.username))=lower(btrim(e.employee_code))) '+(activeOnly?'WHERE e.active=true ':'')+'ORDER BY e.id DESC');
         return Response.json({employees:r.rows,rows:r.rows});
       }
       if(p==="hr/attendance"){
@@ -1485,7 +1486,9 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
       const select=wanted.filter((c)=>ucols.has(c)).map((c)=>'"'+c+'"').join(",");
       const pinSel=ucols.has("login_pin_hash")?', (login_pin_hash IS NOT NULL) AS has_pin':', false AS has_pin';
       const r=await pool.query('SELECT '+(select||'id,username')+pinSel+' FROM "user" WHERE id=$1',[num(a.sub)]);
-      return Response.json({user:r.rows[0]||null});
+      let profile_photo:any=null;
+      try{ await pool.query('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS profile_photo text'); const pr=await pool.query('SELECT profile_photo FROM "user" WHERE id=$1',[num(a.sub)]); profile_photo=pr.rows[0]?.profile_photo||null; }catch(_e){}
+      return Response.json({user:r.rows[0]?{...r.rows[0],profile_photo}:null});
     }
     if(p==="reports/payment-receivable")return paymentReceivableReport(req);
     if(p==="products"){
@@ -1700,6 +1703,14 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       if(a.scope!=="staff")return Response.json({error:"Staff profile only."},{status:403});
       const uid=num(a.sub),cols=await columns("user"),input:any={};
       const allowed=["full_name","mobile","email","address","date_of_birth"];
+      if(b.photo!==undefined){
+        const ph=String(b.photo||"");
+        if(ph&&(!/^data:image\/(jpeg|png|webp);base64,/.test(ph)||ph.length>300000))return Response.json({error:"Photo valid image nahi hai ya bahut badi hai."},{status:400});
+        await pool.query('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS profile_photo text');
+        await pool.query('UPDATE "user" SET profile_photo=$2 WHERE id=$1',[uid,ph||null]);
+        try{ await pool.query('UPDATE hr_employee SET photo_url=$2 WHERE user_id=$1 OR (user_id IS NULL AND lower(btrim(employee_code))=(SELECT lower(btrim(username)) FROM "user" WHERE id=$1))',[uid,ph||null]); }catch(_e){}
+        if(!allowed.some(k=>b[k]!==undefined))return Response.json({success:true});
+      }
       for(const key of allowed){
         if(!cols.has(key))continue;
         const value=b[key];
@@ -1865,11 +1876,55 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       await pool.query("UPDATE hr_employee SET user_id=$2 WHERE id=$1",[id,ins.rows[0].id]);
       return Response.json({success:true,username:ins.rows[0].username,note:"Login ban gaya."});
     }
+    if(p==="hr/employees/profile"){
+      await ensureHRSchemas();
+      const id=Number(b.id); if(!id)return Response.json({error:"Employee id is required."},{status:400});
+      const emp=(await pool.query("SELECT id,user_id,employee_code FROM hr_employee WHERE id=$1",[id])).rows[0];
+      if(!emp)return Response.json({error:"Employee not found."},{status:404});
+      if(b.photo_url!==undefined){
+        const ph=String(b.photo_url||"");
+        if(ph&&(!/^data:image\/(jpeg|png|webp);base64,/.test(ph)||ph.length>300000))return Response.json({error:"Photo valid image nahi hai ya bahut badi hai."},{status:400});
+        await pool.query("UPDATE hr_employee SET photo_url=$2 WHERE id=$1",[id,ph||null]);
+        try{
+          await pool.query('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS profile_photo text');
+          await pool.query('UPDATE "user" SET profile_photo=$2 WHERE id=COALESCE($1::bigint,(SELECT id FROM "user" WHERE lower(btrim(username))=lower(btrim($3)) LIMIT 1))',[emp.user_id||null,ph||null,String(emp.employee_code||"")]);
+        }catch(_e){}
+      }
+      if(!["full_name","mobile","email","gender","address","date_of_birth"].some(k=>b[k]!==undefined))return Response.json({success:true});
+      const hpMap:any={full_name:"hp_full_name",email:"hp_email",gender:"hp_gender",date_of_birth:"hp_dob",address:"hp_address"};
+      const hv:any={};
+      for(const [k,col] of Object.entries(hpMap)){ if(b[k]===undefined)continue; hv[col]=k==="date_of_birth"?(String(b[k]||"").trim().slice(0,10)||null):String(b[k]??"").trim(); }
+      if(b.mobile!==undefined&&String(b.mobile||"").trim())hv.mobile=String(b.mobile).trim();
+      const hk=Object.keys(hv);
+      if(hk.length)await pool.query('UPDATE hr_employee SET '+hk.map((k,i)=>k+'=$'+(i+2)).join(",")+' WHERE id=$1',[id,...hk.map(k=>hv[k])]);
+      // Login/user bana ho to wahan bhi update (employee ki My Profile me bhi wahi dikhe)
+      await pool.query('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS gender text');
+      const ucols=await columns("user");
+      let uid=emp.user_id?Number(emp.user_id):0;
+      if(!uid){ const u=await pool.query('SELECT id FROM "user" WHERE lower(btrim(username))=lower(btrim($1)) LIMIT 1',[String(emp.employee_code||"")]); uid=u.rows[0]?Number(u.rows[0].id):0; }
+      if(uid){
+        const input:any={};
+        for(const key of ["full_name","mobile","email","gender","address","date_of_birth"]){
+          if(!ucols.has(key)||b[key]===undefined)continue;
+          input[key]=key==="date_of_birth"?(String(b[key]||"").trim().slice(0,10)||null):String(b[key]??"").trim();
+        }
+        const keys=Object.keys(input);
+        if(keys.length)await pool.query('UPDATE "user" SET '+keys.map((k,i)=>'"'+k+'"=$'+(i+1)).join(",")+' WHERE id=$'+(keys.length+1),[...keys.map(k=>input[k]),uid]);
+      }
+      return Response.json({success:true});
+    }
     if(p==="hr/employees/update"){
       await ensureHRSchemas();
       const id=Number(b.id); if(!id)return Response.json({error:"Employee id is required."},{status:400});
       const r=await pool.query("UPDATE hr_employee SET name=COALESCE(NULLIF($2,''),name),department=$3,designation=$4,location=$5,machine_user_id=$6,basic_salary=$7,hra=$8,other_allowance=$9,overtime_rate=$10,active=$11,mobile=COALESCE(NULLIF($12,''),mobile),user_id=COALESCE($13::bigint,user_id) WHERE id=$1 RETURNING *",[id,String(b.name||"").trim(),String(b.department||"").trim()||null,String(b.designation||"").trim()||null,String(b.location||"").trim()||null,String(b.machine_user_id||"").trim()||null,num(b.basic_salary),num(b.hra),num(b.other_allowance),num(b.overtime_rate),b.active===false?false:true,String(b.mobile||"").trim(),idOf(b.user_id)]);
       if(!r.rowCount)return Response.json({error:"Employee not found."},{status:404});
+      if(b.user_id){
+        try{
+          await pool.query('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS profile_photo text');
+          await pool.query("UPDATE hr_employee e SET photo_url=u.profile_photo FROM \"user\" u WHERE e.id=$1 AND u.id=$2 AND COALESCE(e.photo_url,'')='' AND COALESCE(u.profile_photo,'')<>''",[id,Number(b.user_id)]);
+          await pool.query("UPDATE \"user\" u SET profile_photo=e.photo_url FROM hr_employee e WHERE e.id=$1 AND u.id=$2 AND COALESCE(u.profile_photo,'')='' AND COALESCE(e.photo_url,'')<>''",[id,Number(b.user_id)]);
+        }catch(_e){}
+      }
       await hrRecalcLate("");
       return Response.json({success:true,employee:r.rows[0]});
     }

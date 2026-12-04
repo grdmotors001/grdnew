@@ -103,6 +103,16 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
   // App se Punch In/Out sirf unhe jinki Location kisi active outlet se match karti hai (server bhi yehi check karta hai).
   const [punchAllowed, setPunchAllowed] = useState(false);
   const [hrTab, setHrTab] = useState('dashboard');
+  const [myPhoto, setMyPhoto] = useState('');
+  // Sidebar / header avatar me apni profile photo (My Profile se). Photo badalne par turant update.
+  useEffect(() => {
+    if (user?.is_dealer) return;
+    let alive = true;
+    get('/auth/me', { noClientCache: true }).then((d) => { if (alive) setMyPhoto((d?.user || d)?.profile_photo || ''); }).catch(() => {});
+    const onChange = (e) => setMyPhoto(e?.detail || '');
+    window.addEventListener('grd-photo-changed', onChange);
+    return () => { alive = false; window.removeEventListener('grd-photo-changed', onChange); };
+  }, []);
   useEffect(() => {
     if (user?.is_dealer) return;
     get('/hr/punch-status', { noClientCache: true }).then((d) => setPunchAllowed(!!(d?.linked && d.outlet))).catch(() => setPunchAllowed(false));
@@ -389,7 +399,7 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
               <span aria-hidden="true">🔔</span>{notificationCount > 0 && <span>{notificationCount > 99 ? '99+' : notificationCount}</span>}
             </button>
           </div>
-          <div className="sidebarAvatar">{initial}</div>
+          <div className="sidebarAvatar" style={myPhoto ? { padding: 0, overflow: 'hidden' } : undefined}>{myPhoto ? <img src={myPhoto} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }} /> : initial}</div>
           {!collapsed && (
             <div className="sidebarFooterInfo">
               <strong>{user?.username}</strong>
@@ -457,7 +467,7 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
             <button type="button" className="grdHeaderIcon" title={notificationCount > 0 ? String(notificationCount) + ' unread notifications' : 'Notifications'} onClick={() => selectMenu('notifications')}>
               <span aria-hidden="true">🔔</span>{notificationCount > 0 && <span>{notificationCount > 99 ? '99+' : notificationCount}</span>}
             </button>
-            <div className="grdHeaderUser"><div className="grdHeaderAvatar">{initial}</div><strong>{user?.username || 'admin'}</strong><span>⌄</span></div>
+            <div className="grdHeaderUser"><div className="grdHeaderAvatar" style={myPhoto ? { padding: 0, overflow: 'hidden' } : undefined}>{myPhoto ? <img src={myPhoto} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }} /> : initial}</div><strong>{user?.username || 'admin'}</strong><span>⌄</span></div>
           </div>
         </div>
         <div className={employeeMode ? 'employeeBottomPad' : undefined}><HRTabContext.Provider value={{ tab: hrTab, setTab: setHrTab }}>{children}</HRTabContext.Provider></div>

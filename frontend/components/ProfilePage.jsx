@@ -27,6 +27,8 @@ export function ProfilePage({ user, onLogout }) {
   const [pinSaving, setPinSaving] = useState(false);
   const [pinMessage, setPinMessage] = useState('');
   const [pinError, setPinError] = useState('');
+  const [photo, setPhoto] = useState(user?.profile_photo || '');
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -35,6 +37,7 @@ export function ProfilePage({ user, onLogout }) {
         if (!mounted) return;
         setForm({ ...emptyProfile, ...(data || {}), ...(user || {}) });
         setHasPin(Boolean((data?.user || data)?.has_pin));
+        setPhoto((data?.user || data)?.profile_photo || user?.profile_photo || '');
       })
       .catch(() => {})
       .finally(() => { if (mounted) setLoading(false); });
@@ -60,6 +63,28 @@ export function ProfilePage({ user, onLogout }) {
     } finally {
       setSaving(false);
     }
+  };
+
+  // Photo: square crop + 200px JPEG karke turant save
+  const savePhoto = async (data) => {
+    setPhotoBusy(true); setMessage(''); setError('');
+    try { await post('/auth/profile', { photo: data }); setPhoto(data); try { window.dispatchEvent(new CustomEvent('grd-photo-changed', { detail: data })); } catch {} setMessage(data ? 'Photo save ho gayi.' : 'Photo hata di gayi.'); }
+    catch (err) { setError(err?.message || 'Photo save nahi hui.'); }
+    finally { setPhotoBusy(false); }
+  };
+  const pickPhoto = (ev) => {
+    const f = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (!f) return;
+    if (!/^image\//.test(f.type)) { setError('Sirf image file chunein.'); return; }
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = async () => {
+      try {
+        const S = 200, side = Math.min(img.width, img.height), cv = document.createElement('canvas'); cv.width = S; cv.height = S;
+        cv.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, S, S);
+        await savePhoto(cv.toDataURL('image/jpeg', 0.8));
+      } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); setError('Image padh nahi payi.'); };
+    img.src = url;
   };
 
   const changePassword = async (e) => {
@@ -117,6 +142,15 @@ export function ProfilePage({ user, onLogout }) {
         <p className="muted">Apni personal details fill / update karein.</p>
         {error && <div className="error">{error}</div>}
         {message && <div className="card" style={{ marginBottom: 12 }}>{message}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, margin: '4px 0 16px' }}>
+          {photo
+            ? <img src={photo} alt="Profile" style={{ width: 88, height: 88, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--line)' }} />
+            : <div style={{ width: 88, height: 88, borderRadius: '50%', border: '2px dashed var(--line)', display: 'grid', placeItems: 'center', fontSize: 12, color: 'var(--muted)' }}>No photo</div>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label className="btn" style={{ cursor: photoBusy ? 'default' : 'pointer', opacity: photoBusy ? 0.6 : 1 }}>{photoBusy ? 'Saving…' : (photo ? 'Change Photo' : 'Upload Photo')}<input type="file" accept="image/*" hidden disabled={photoBusy} onChange={pickPhoto} /></label>
+            {photo && <button type="button" className="btn" disabled={photoBusy} onClick={() => savePhoto('')}>Remove</button>}
+          </div>
+        </div>
         <form onSubmit={saveProfile}>
           <div className="formgrid">
             <label className="field"><span>Username</span><input value={form.username ?? ''} readOnly /></label>

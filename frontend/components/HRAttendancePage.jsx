@@ -47,6 +47,13 @@ const lateText = (m) => { m=Number(m||0); return m>0 ? (m>=60?Math.floor(m/60)+'
 const inTone=(x)=>(!x.first_in||x.status==='Absent')?undefined:(Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:700}:{color:'#1e8e3e',fontWeight:700});
 const rowTint=(x)=>(!x.first_in||x.status==='Absent')?undefined:{background:Number(x.late_minutes)>0?'rgba(192,57,43,.12)':'rgba(30,142,58,.12)'};
 
+const ICONS = {
+  edit: <><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></>,
+  user: <><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2"/><path d="m15 18 2 2 4-4"/></>,
+  key: <><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9"/><path d="m16 7 3 3"/></>,
+};
+const IconBtn = ({ icon, title, onClick, disabled }) => <button type="button" className="btn iconBtn" title={title} aria-label={title} disabled={disabled} onClick={onClick}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{ICONS[icon]}</svg></button>;
+
 export function HRAttendancePage() {
   const hrCtx=useContext(HRTabContext); // Shell ke header me tabs hon to wahi use hota hai
   const [localTab,setLocalTab]=useState('dashboard');
@@ -132,7 +139,7 @@ export function HRAttendancePage() {
       const e=await get('/hr/employees',{noClientCache:true}); setEmployees(e.employees||[]);
       if(tab==='employees'){ try{ const u=await get('/users'); setUsers(u.rows||u.data||u.items||[]); }catch(_){ setUsers([]); } }
       if(tab==='employees'){ try{ const t=await get('/hr/department-timings'); setTimings(t.timings||[]); }catch(_){} try{ const o=await get('/hr/outlets'); setOutlets(o.outlets||[]); }catch(_){} }
-      if(tab==='attendance'||tab==='salary'){ const a=await get('/hr/attendance?month='+month,{noClientCache:true}); setAttendance(a.attendance||[]); }
+      if(tab==='attendance'||tab==='salary'||tab==='employees'){ const a=await get('/hr/attendance?month='+month,{noClientCache:true}); setAttendance(a.attendance||[]); }
       if(tab==='salary'){ const s=await get('/hr/salary?month='+month,{noClientCache:true}); setSalaries(s.salaries||[]); }
       if(tab==='outlets'){ const o=await get('/hr/outlets'); setOutlets(o.outlets||[]); setOutEdit({}); }
       if(tab==='punches'){ const r=await get('/hr/punch-log?from='+punchFrom+'&to='+punchTo); setPunchRows(r.rows||[]); }
@@ -167,6 +174,7 @@ export function HRAttendancePage() {
   // Department / Location filter (ek machine/location par 2-3 department ke log hote hain)
   const empById=(id)=>employees.find(z=>String(z.id)===String(id))||{};
   const NONE='__none';
+  const avatar=(photo,name)=>photo?<img src={photo} alt="" style={{width:28,height:28,borderRadius:'50%',objectFit:'cover',border:'1px solid var(--line)',flexShrink:0}}/>:<span style={{width:28,height:28,borderRadius:'50%',background:'var(--th-bg)',color:'var(--muted)',display:'grid',placeItems:'center',fontSize:12,fontWeight:700,flexShrink:0}}>{String(name||'?').trim().charAt(0).toUpperCase()}</span>;
   const dKey=(v)=>String(v||'').trim()||NONE;
   const attDeptOptions=[...new Set(employees.filter(e=>e.active!==false).map(e=>dKey(e.department)))].sort((a,b)=>a===NONE?1:b===NONE?-1:a.localeCompare(b));
   const attLocOptions=[...new Set(employees.filter(e=>e.active!==false).map(e=>dKey(e.location)))].sort((a,b)=>a===NONE?1:b===NONE?-1:a.localeCompare(b));
@@ -182,7 +190,67 @@ export function HRAttendancePage() {
       setNotice(`${x.name} ${next?'Enable':'Disable'} ho gaya.`); await load();
     } catch(err){ setError(err.message); } finally{ setBusy(false); }
   };
-  const startEdit=(x)=>{ setEditId(x.id); setEdit({name:x.name||'',department:x.department||'',designation:x.designation||'',location:x.location||'',mobile:x.mobile||'',machine_user_id:x.machine_user_id||'',basic_salary:x.basic_salary||0,hra:x.hra||0,other_allowance:x.other_allowance||0,overtime_rate:x.overtime_rate||0,active:x.active!==false}); };
+  // Blank field seedha table me bharo (Enter / bahar click par save); bhar jane ke baad Edit button se badlein
+  const [fill,setFill]=useState({});
+  const saveField=async(x,k,val)=>{
+    const v=String(val||'').trim(); if(!v) return;
+    setBusy(true); setError('');
+    try {
+      await post('/hr/employees/update',{id:x.id,name:x.name,department:x.department||'',designation:x.designation||'',location:x.location||'',machine_user_id:x.machine_user_id||'',mobile:x.mobile||'',basic_salary:Number(x.basic_salary||0),hra:Number(x.hra||0),other_allowance:Number(x.other_allowance||0),overtime_rate:Number(x.overtime_rate||0),active:x.active!==false,[k]:k==='basic_salary'?Number(v):v});
+      setFill(f=>{const n={...f};delete n[x.id+':'+k];return n;}); setNotice(`${x.name} ki detail save ho gayi.`); await load();
+    } catch(err){ setError(err.message); } finally{ setBusy(false); }
+  };
+  const fillCell=(x,k,type)=>{
+    const key=x.id+':'+k, val=fill[key]||'';
+    if(k==='department'||k==='location') return dropdown(k,val,ev=>{setFill({...fill,[key]:ev.target.value}); if(ev.target.value) saveField(x,k,ev.target.value);},{width:110});
+    return <input className="fillIn" type={type||'text'} placeholder="+ bharein" value={val} disabled={busy} onChange={ev=>setFill({...fill,[key]:ev.target.value})} onBlur={()=>saveField(x,k,val)} onKeyDown={ev=>{if(ev.key==='Enter'){ev.preventDefault();saveField(x,k,val);}}}/>;
+  };
+  const isBlank=(v)=>!String(v==null?'':v).trim();
+  // Salary tab: jo rows screen par dikhti hain wahi export hoti hain
+  const salShown=()=>salaries.filter(x=>{const emp=employees.find(z=>String(z.id)===String(x.employee_id)); if(emp&&emp.active===false) return false; const q=salSearch.trim().toLowerCase();return !q||String(x.employee_name||'').toLowerCase().includes(q)||String(x.employee_code||'').toLowerCase().includes(q);});
+  const exportSalary=async()=>{
+    setError('');
+    try {
+      const XLSX=await import('xlsx');
+      const data=salShown().map(x=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); const paid=num(x.paid_amount), bal=Math.max(0,m.net-paid), inproc=num(x.in_process_amount); const status=paid>0&&bal<=0.5?'Paid':paid>0?'Partial':inproc>0?'Voucher bana':'Unpaid';
+        return {'Code':x.employee_code||'','Employee':x.employee_name||'','Present':num(x.present_days),'Late Days':num(x.late_days),'OT Hrs':num(x.overtime_hours),'Basic Earned':+m.basicAmt.toFixed(2),'Allowances':+num(x.allowances).toFixed(2),'Extra':+(m.extraAmt+m.otAmt).toFixed(2),'Deductions':+(m.holAmt+m.lateAmt+num(x.advance)+num(x.pl_loan)).toFixed(2),'Net Salary':+m.net.toFixed(2),'Paid':+paid.toFixed(2),'Baaki':+bal.toFixed(2),'Status':status}; });
+      if(!data.length){ setError('Export ke liye koi salary row nahi hai.'); return; }
+      const ws=XLSX.utils.json_to_sheet(data); ws['!cols']=Object.keys(data[0]).map(k=>({wch:Math.max(k.length,k==='Employee'?22:11)+2}));
+      const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Salary '+month);
+      XLSX.writeFile(wb,'Salary_'+month+'.xlsx');
+    } catch(err){ setError(err.message||'Export nahi hua.'); }
+  };
+  const startEdit=(x)=>{ setEditTab('details'); setProfForm(profileOf(x)); setEditId(x.id); setEdit({name:x.name||'',department:x.department||'',designation:x.designation||'',location:x.location||'',mobile:x.mobile||'',machine_user_id:x.machine_user_id||'',basic_salary:x.basic_salary||0,hra:x.hra||0,other_allowance:x.other_allowance||0,overtime_rate:x.overtime_rate||0,active:x.active!==false}); };
+  const [attHideDL,setAttHideDL]=useState(false); // Attendance tab: Department + Location columns chhupayein
+  const [showExtra,setShowExtra]=useState(false); // HRA / Other / OT-Hr columns
+  const [editTab,setEditTab]=useState('details'); // profile popup: details | profile
+  const [profForm,setProfForm]=useState({});
+  const profileOf=(x)=>({full_name:x.profile_full_name||'',mobile:x.profile_mobile||x.mobile||'',email:x.profile_email||'',gender:x.profile_gender||'',date_of_birth:x.profile_dob?String(x.profile_dob).slice(0,10):'',address:x.profile_address||''});
+  // Photo: square crop + chhota size (200px JPEG) karke turant save
+  const pickPhoto=(ev)=>{
+    const f=ev.target.files&&ev.target.files[0]; ev.target.value=''; if(!f) return;
+    if(!/^image\//.test(f.type)){ setError('Sirf image file chunein.'); return; }
+    const img=new Image(), url=URL.createObjectURL(f);
+    img.onload=async()=>{
+      try {
+        const S=200, side=Math.min(img.width,img.height), cv=document.createElement('canvas'); cv.width=S; cv.height=S;
+        cv.getContext('2d').drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,S,S);
+        await savePhoto(cv.toDataURL('image/jpeg',0.8));
+      } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); setError('Image padh nahi payi.'); };
+    img.src=url;
+  };
+  const savePhoto=async(data)=>{
+    setBusy(true); setError('');
+    try { await post('/hr/employees/profile',{id:editId,photo_url:data}); setNotice(data?'Photo save ho gayi.':'Photo hata di gayi.'); await load(); }
+    catch(err){ setError(err.message); } finally{ setBusy(false); }
+  };
+  const saveProfile=async()=>{
+    setBusy(true); setError('');
+    try { await post('/hr/employees/profile',{id:editId,...profForm}); setNotice('Profile save ho gayi.'); await load(); }
+    catch(err){ setError(err.message); } finally{ setBusy(false); }
+  };
   const saveEdit=async()=>{
     setBusy(true); setError('');
     try { await post('/hr/employees/update',{id:editId,...edit,basic_salary:Number(edit.basic_salary||0),hra:Number(edit.hra||0),other_allowance:Number(edit.other_allowance||0),overtime_rate:Number(edit.overtime_rate||0)}); setEditId(null); await load(); }
@@ -307,6 +375,38 @@ export function HRAttendancePage() {
       try { const sl=await get('/hr/salary?month='+month,{noClientCache:true}); setSalaries(sl.salaries||[]); } catch(_){}
     } catch(err){ setError(err.message); }
   };
+  const renderLedger=()=>{ if(!ledger) return <div className="muted" style={{padding:'18px 4px'}}>Loading…</div>;
+        const rows=[...ledger.rows].sort((a,b)=>String(a.salary_month).localeCompare(String(b.salary_month)));
+        let run=0;
+        const lines=rows.map(x=>{
+          const net=num(x.net_salary), paid=num(x.paid_amount), bal=Math.max(0,net-paid), inproc=num(x.in_process_amount);
+          run+=net-paid;
+          const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:['Unpaid','#c0392b'];
+          const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + ');
+          return {x,net,paid,bal,st,modes,run};
+        });
+        const totNet=lines.reduce((a,l)=>a+l.net,0), totPaid=lines.reduce((a,l)=>a+l.paid,0), totBal=lines.reduce((a,l)=>a+l.bal,0);
+        const monthName=(m)=>{ if(!/^\d{4}-\d{2}$/.test(m||'')) return m||''; const [y,mo]=m.split('-').map(Number); return new Date(y,mo-1,1).toLocaleDateString('en-IN',{month:'short',year:'numeric'}); };
+        return <>
+          {error && <div className="error" style={{marginTop:10}}>{error}</div>}
+          <div className="muted" style={{margin:'10px 0'}}>Kul Payable: <strong>{money(totNet)}</strong> · Kul Paid: <strong style={{color:'#1e8e3e'}}>{money(totPaid)}</strong> · Kul Baaki: <strong style={totBal>0.5?{color:'#c0392b'}:undefined}>{money(totBal)}</strong></div>
+          <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Mahina</th><th>Present</th><th>Salary Payable</th><th>Paid</th><th>Baaki</th><th>Running Baaki</th><th>Status</th></tr></thead><tbody>
+            {lines.map(({x,net,paid,bal,st,modes,run:rb})=><tr key={x.id||x.salary_month}>
+              <td>{monthName(x.salary_month)}</td>
+              <td>{x.present_days}</td>
+              <td><strong>{money(net)}</strong></td>
+              <td>{paid>0?money(paid):'-'}{(modes||x.last_paid_at)&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?(modes?' · ':'')+dmy(x.last_paid_at):''}</div>}</td>
+              <td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td>
+              <td>{money(rb)}</td>
+              <td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td>
+            </tr>)}
+            {!lines.length && <tr><td colSpan="7" className="muted">{ledger.loading?'Loading…':'Is employee ki koi salary abhi process nahi hui. Salary tab me "Process Salary" chalayein.'}</td></tr>}
+            {lines.length>0 && <tr style={{fontWeight:800}}><td>Total</td><td></td><td>{money(totNet)}</td><td>{money(totPaid)}</td><td>{money(totBal)}</td><td></td><td></td></tr>}
+          </tbody></table></div>
+          <p className="muted" style={{fontSize:12,marginTop:8}}>Sirf wahi mahine dikhte hain jinki salary process ho chuki hai. Paid wahi hai jo Expense Payment Voucher me "paid" mark hua hai.</p>
+        </>; };
+  const showAttLedger=()=>{ setAttPop('ledger'); setError(''); if(!attView) return; const e=employees.find(z=>String(z.id)===String(attView.employee_id)); if(e&&(!ledger||String(ledger.emp.id)!==String(e.id))) openLedger(e); };
+  const openEmpPopup=(e)=>openAttendance({employee_id:e.id,employee_name:e.name,employee_code:e.employee_code,salary_month:month});
   const showAttSalary=async()=>{
     setAttPop('salary'); setError(''); setNotice('');
     if(!attView) return;
@@ -454,6 +554,7 @@ export function HRAttendancePage() {
     {tab==='employees' && <>
       <div className="card toolbar" style={{display:'flex',gap:12,alignItems:'flex-end',flexWrap:'wrap'}}>
         <div className="field" style={{flex:1,minWidth:200}}><label>Employee dhundhein</label><input value={empSearch} onChange={e=>setEmpSearch(e.target.value)} placeholder="naam, code ya department"/></div>
+        <button className="btn" onClick={()=>setShowExtra(v=>!v)} title="HRA, Other aur OT/Hr columns dikhayein ya chhupayein">{showExtra?'Hide':'Show'} HRA / Other / OT</button>
         <button className="btn primary" onClick={()=>{setError('');setNotice('');setUserPick('');setForm(emptyEmployee);setShowAdd(true);}}>+ Add Employee</button>
       </div>
       {showAdd && <div className="modal"><div className="modalbox" style={{maxWidth:760}}>
@@ -470,58 +571,58 @@ export function HRAttendancePage() {
         </form>
       </div></div>}
       {fromUser && <div className="modal"><div className="modalbox" style={{maxWidth:520}}>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><h3 style={{margin:0}}>User se update: {fromUser.name}</h3><button className="btn" onClick={()=>{setFromUser(null);setUserPick('');}}>Close</button></div>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><h3 style={{margin:0}}>Set User: {fromUser.name}</h3><button className="btn" onClick={()=>{setFromUser(null);setUserPick('');}}>Close</button></div>
         {error && <div className="error">{error}</div>}
         <div className="field" style={{marginTop:12}}><label>User chunein</label>
           <select value={userPick} onChange={e=>setUserPick(e.target.value)}><option value="">-- User chunein --</option>{users.map(u=><option key={u.id} value={u.id}>{userLabel(u)}</option>)}</select></div>
         {findUser(userPick) && <div className="muted" style={{marginTop:10}}>Update hoga → Name: <strong>{findUser(userPick).full_name||findUser(userPick).salesman_name||findUser(userPick).username}</strong>, Mobile: <strong>{findUser(userPick).mobile||'-'}</strong>, Department: <strong>{findUser(userPick).department||'-'}</strong>. Salary, code aur baaki detail waisi hi rahegi.</div>}
         <div className="actions" style={{marginTop:16,display:'flex',gap:8}}><button className="btn primary" disabled={busy||!userPick} onClick={applyUserToEmployee}>{busy?'Updating…':'Update'}</button><button className="btn" onClick={()=>{setFromUser(null);setUserPick('');}}>Cancel</button></div>
       </div></div>}
-      <div className="card tableWrap" style={{marginTop:16}}><table className="table reportTable"><thead><tr><th>Code</th><th>Name</th><th>Department</th><th>Designation</th><th>Location</th><th>Mobile</th><th>Machine ID</th><th>Basic</th><th>HRA</th><th>Other</th><th>OT/Hr</th><th>Status</th><th>Profile</th><th></th></tr></thead><tbody>
-        {employees.filter(e=>{const q=empSearch.trim().toLowerCase();return !q||[e.name,e.employee_code,e.department,e.location].some(v=>String(v||'').toLowerCase().includes(q));}).map(e=> editId===e.id
-          ? <tr key={e.id}><td>{e.employee_code}</td><td>{inp('name')}</td><td>{inp('department')}</td><td>{inp('designation')}</td><td>{inp('location')}</td><td>{inp('mobile')}</td><td>{inp('machine_user_id')}</td><td>{inp('basic_salary','number')}</td><td>{inp('hra','number')}</td><td>{inp('other_allowance','number')}</td><td>{inp('overtime_rate','number')}</td><td><select value={edit.active?'1':'0'} onChange={ev=>setEdit({...edit,active:ev.target.value==='1'})}><option value="1">Active</option><option value="0">Inactive</option></select></td><td>-</td><td style={{whiteSpace:'nowrap'}}><button className="btn primary" disabled={busy} onClick={saveEdit}>Save</button> <button className="btn" onClick={()=>setEditId(null)}>Cancel</button></td></tr>
-          : <tr key={e.id}><td>{e.employee_code}</td><td><a href="#" title="Salary ledger dekhein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();openLedger(e);}}>{e.name}</a></td><td>{e.department||'-'}</td><td>{e.designation||'-'}</td><td>{e.location||'-'}</td><td>{e.mobile||'-'}</td><td>{e.machine_user_id||'-'}</td><td>{Number(e.basic_salary||0).toFixed(2)}</td><td>{Number(e.hra||0).toFixed(2)}</td><td>{Number(e.other_allowance||0).toFixed(2)}</td><td>{Number(e.overtime_rate||0).toFixed(2)}</td><td style={e.active===false?{color:'#c0392b',fontWeight:700}:undefined}>{e.active===false?'Disabled':'Active'}</td><td>{e.user_id||e.profile_full_name||e.profile_email?(()=>{const miss=['profile_full_name','profile_email','profile_dob','profile_address'].filter(k=>!String(e[k]||'').trim()).length;return <a href="#" title="Profile dekhein" style={{fontWeight:600,color:miss?'#b7791f':'#1e8e3e'}} onClick={ev=>{ev.preventDefault();setProfileView(e);}}>{miss?'Adhoori':'Poori'}</a>;})():<span className="muted">Login nahi</span>}</td><td><button className="btn" onClick={()=>startEdit(e)}>Edit</button> <button className="btn" onClick={()=>{setError('');setNotice('');setUserPick('');setFromUser(e);}}>User se</button> <button className="btn" disabled={busy} onClick={()=>toggleActive(e)}>{e.active===false?'Enable':'Disable'}</button> <button className="btn" onClick={()=>makeLogin(e)}>{e.user_id?'Password badlein':'Login banayein'}</button></td></tr>)}
-        {!employees.length&&<tr><td colSpan="14" className="muted">No employees found.</td></tr>}
+      <style>{`.empTable{min-width:0}.empTable th,.empTable td{padding:6px 8px;font-size:12px}.empTable .btn{padding:4px 9px;font-size:12px}.empTable .fillIn{width:100px;padding:4px 6px;font-size:12px;border:1px dashed #b7791f;border-radius:6px;background:var(--input-bg);color:var(--ink)}.empTable select{padding:4px;font-size:12px}.stBtn{border:0;border-radius:999px;padding:3px 12px;font-size:11.5px;font-weight:700;cursor:pointer;color:#fff}.stBtn.on{background:#1e8e3e}.stBtn.off{background:#c0392b}.stBtn:disabled{opacity:.6;cursor:default}.iconBtn{padding:5px 7px!important;line-height:0;display:inline-flex;align-items:center}`}</style>
+      <div className="card tableWrap" style={{marginTop:12}}><table className="table reportTable empTable"><thead><tr><th>Name</th><th>Department</th><th>Designation</th><th>Location</th><th>Mobile</th><th>Machine ID</th><th>Basic</th>{showExtra&&<><th>HRA</th><th>Other</th><th>OT/Hr</th></>}<th>Status</th><th>Profile</th><th></th></tr></thead><tbody>
+        {[...employees].filter(e=>{const q=empSearch.trim().toLowerCase();return !q||[e.name,e.employee_code,e.department,e.location].some(v=>String(v||'').toLowerCase().includes(q));}).sort((a,b)=>(a.active===false?1:0)-(b.active===false?1:0)).map(e=>
+          <tr key={e.id}><td><div style={{display:'flex',alignItems:'center',gap:8}}>{e.photo_url?<img src={e.photo_url} alt="" style={{width:28,height:28,borderRadius:'50%',objectFit:'cover',border:'1px solid var(--line)',flexShrink:0}}/>:<span style={{width:28,height:28,borderRadius:'50%',background:'var(--th-bg)',color:'var(--muted)',display:'grid',placeItems:'center',fontSize:12,fontWeight:700,flexShrink:0}}>{String(e.name||'?').trim().charAt(0).toUpperCase()}</span>}<a href="#" title="Profile dekhein / edit karein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();setError('');setNotice('');startEdit(e);}}>{e.name}</a></div></td><td>{isBlank(e.department)?fillCell(e,'department'):e.department}</td><td>{isBlank(e.designation)?fillCell(e,'designation'):e.designation}</td><td>{isBlank(e.location)?fillCell(e,'location'):e.location}</td><td>{isBlank(e.mobile)?fillCell(e,'mobile','tel'):e.mobile}</td><td>{isBlank(e.machine_user_id)?fillCell(e,'machine_user_id'):e.machine_user_id}</td><td>{num(e.basic_salary)>0?num(e.basic_salary).toFixed(2):fillCell(e,'basic_salary','number')}</td>{showExtra&&<><td>{num(e.hra).toFixed(2)}</td><td>{num(e.other_allowance).toFixed(2)}</td><td>{num(e.overtime_rate).toFixed(2)}</td></>}<td><button className={'stBtn '+(e.active===false?'off':'on')} disabled={busy} title={e.active===false?'Click karke Enable karein':'Click karke Disable karein'} onClick={()=>toggleActive(e)}>{e.active===false?'Disabled':'Active'}</button></td><td>{e.user_id||e.profile_full_name||e.profile_email?(()=>{const miss=['profile_full_name','profile_email','profile_gender','profile_dob','profile_address'].filter(k=>!String(e[k]||'').trim()).length;return <a href="#" title="Profile dekhein" style={{fontWeight:600,color:miss?'#b7791f':'#1e8e3e'}} onClick={ev=>{ev.preventDefault();setProfileView(e);}}>{miss?'Incomplete':'Complete'}</a>;})():<span className="muted" title="Login nahi bana">NA</span>}</td><td style={{whiteSpace:'nowrap'}}><IconBtn icon="key" title={e.user_id?'Password badlein':'Create Login'} onClick={()=>makeLogin(e)}/></td></tr>)}
+        {!employees.length&&<tr><td colSpan={showExtra?13:10} className="muted">No employees found.</td></tr>}
       </tbody></table></div>
+      {editId!==null && (()=>{ const x=employees.find(z=>z.id===editId); if(!x) return null;
+        const set=(k,v)=>setEdit({...edit,[k]:v});
+        const fields=[['name','Name'],['department','Department'],['designation','Designation'],['location','Location'],['mobile','Mobile'],['machine_user_id','Punch Machine User ID'],['basic_salary','Basic Salary','number'],['hra','HRA','number'],['other_allowance','Other Allowance','number'],['overtime_rate','Overtime Rate / Hr','number']];
+        return <div className="modal"><div className="modalbox" style={{maxWidth:760}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h3 style={{margin:0}}>{x.name} · Profile</h3><div className="muted">{x.employee_code}</div></div><button type="button" className="btn" onClick={()=>setEditId(null)}>Close</button></div>
+          <div className="tabs" style={{margin:'12px 0 0'}}><button type="button" className={'btn'+(editTab==='details'?' primary':'')} onClick={()=>{setEditTab('details');setError('');}}>Details</button><button type="button" className={'btn'+(editTab==='profile'?' primary':'')} onClick={()=>{setEditTab('profile');setError('');}}>Profile {(()=>{ const miss=Object.values(profForm).filter(v=>!String(v||'').trim()).length; return <span style={{fontSize:11,fontWeight:700,color:editTab==='profile'?'#fff':(miss?'#b7791f':'#1e8e3e')}}>{miss?'· Incomplete':'· Complete'}</span>; })()}</button></div>
+          {error && <div className="error" style={{marginTop:10}}>{error}</div>}
+          {editTab==='profile' ? <>
+            {!(x.user_id||x.profile_full_name||x.profile_email||x.profile_mobile) && <div className="muted" style={{marginTop:10}}>Login abhi nahi bana. Profile employee record me save hogi; login banne par wahi dikhegi.</div>}
+            <div style={{display:'flex',alignItems:'center',gap:14,marginTop:12}}>
+              {x.photo_url?<img src={x.photo_url} alt="Employee" style={{width:84,height:84,borderRadius:'50%',objectFit:'cover',border:'2px solid var(--line)'}}/>:<div style={{width:84,height:84,borderRadius:'50%',border:'2px dashed var(--line)',display:'grid',placeItems:'center',fontSize:12,color:'var(--muted)'}}>No photo</div>}
+              <div style={{display:'flex',flexDirection:'column',gap:6}}>
+                <label className="btn" style={{cursor:busy?'default':'pointer',opacity:busy?.6:1}}>{x.photo_url?'Change Photo':'Upload Photo'}<input type="file" accept="image/*" hidden disabled={busy} onChange={pickPhoto}/></label>
+                {x.photo_url&&<button type="button" className="btn" disabled={busy} onClick={()=>savePhoto('')}>Remove</button>}
+              </div>
+            </div>
+            <div className="formgrid" style={{marginTop:12}}>
+              {[['full_name','Full Name'],['mobile','Mobile'],['email','Email','email'],['gender','Gender','select'],['date_of_birth','Date of Birth','date'],['address','Address']].map(([k,l,type])=><div className="field" key={k} style={k==='address'?{gridColumn:'1 / -1'}:undefined}><label>{l}{!String(profForm[k]||'').trim()&&<span style={{color:'#b7791f',fontWeight:700}}> · Missing</span>}</label>{k==='gender'?<select value={profForm[k]||''} onChange={ev=>setProfForm({...profForm,[k]:ev.target.value})}><option value="">-- Select --</option><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select>:k==='address'?<textarea rows={2} value={profForm[k]||''} onChange={ev=>setProfForm({...profForm,[k]:ev.target.value})}/>:<input type={type||'text'} value={profForm[k]||''} onChange={ev=>setProfForm({...profForm,[k]:ev.target.value})}/>}</div>)}
+            </div>
+            <div className="actions" style={{marginTop:16,display:'flex',gap:8}}><button className="btn primary" disabled={busy} onClick={saveProfile}>{busy?'Saving…':'Save Profile'}</button><button className="btn" onClick={()=>setEditId(null)}>Close</button></div>
+          </> : <>
+          <div className="formgrid" style={{marginTop:12}}>
+            {fields.map(([k,l,type])=><div className="field" key={k}><label>{l}</label>{(k==='department'||k==='location')?dropdown(k,edit[k],ev=>set(k,ev.target.value)):<input type={type||'text'} min={type==='number'?0:undefined} step={type==='number'?'any':undefined} value={edit[k]??''} onChange={ev=>set(k,ev.target.value)}/>}</div>)}
+            <div className="field"><label>Status</label><select value={edit.active?'1':'0'} onChange={ev=>set('active',ev.target.value==='1')}><option value="1">Active</option><option value="0">Disabled</option></select></div>
+          </div>
+          <div className="actions" style={{marginTop:16,display:'flex',gap:8,flexWrap:'wrap'}}><button className="btn primary" disabled={busy} onClick={saveEdit}>{busy?'Saving…':'Save'}</button><button className="btn" onClick={()=>setEditId(null)}>Cancel</button>{(()=>{ const lu=findUser(x.user_id)||users.find(u=>String(u.username||'').trim().toLowerCase()===String(x.employee_code||'').trim().toLowerCase()); const linked=!!(x.user_id||lu);
+            return linked
+              ? <span style={{display:'inline-flex',alignItems:'center',gap:8,padding:'0 4px'}}><span style={{color:'#1e8e3e',fontWeight:700,fontSize:13}}>✓ User set{lu?': '+(lu.username||lu.full_name):''}</span><a href="#" style={{fontSize:12}} onClick={ev=>{ev.preventDefault();setEditId(null);setError('');setNotice('');setUserPick('');setFromUser(x);}}>Change</a></span>
+              : <button className="btn" title="User Master se name, mobile aur department bharein" onClick={()=>{setEditId(null);setError('');setNotice('');setUserPick('');setFromUser(x);}}>Set User</button>; })()}<button className="btn" style={{marginLeft:'auto'}} onClick={()=>{setEditId(null);openEmpPopup(x);}}>Attendance / Salary / Ledger</button></div>
+          </>}
+        </div></div>; })()}
       {profileView&&<div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:9999}} onClick={()=>setProfileView(null)}>
         <div className="card" style={{maxWidth:440,width:'92%'}} onClick={ev=>ev.stopPropagation()}>
           <div style={{fontWeight:800,fontSize:18}}>{profileView.name}</div>
           <div className="muted" style={{marginBottom:10}}>{profileView.employee_code} {profileView.department?'• '+profileView.department:''} {profileView.location?'• '+profileView.location:''}</div>
-          {[['Poora naam',profileView.profile_full_name],['Mobile',profileView.profile_mobile||profileView.mobile],['Email',profileView.profile_email],['Janm tithi',profileView.profile_dob?String(profileView.profile_dob).slice(0,10):''],['Pata',profileView.profile_address]].map(([l,v])=><div key={l} style={{display:'flex',justifyContent:'space-between',gap:12,padding:'9px 0',borderBottom:'1px solid var(--line)'}}><span className="muted">{l}</span><span style={{fontWeight:600,textAlign:'right',color:String(v||'').trim()?'inherit':'#b7791f'}}>{String(v||'').trim()||'Baaki'}</span></div>)}
+          {[['Full Name',profileView.profile_full_name],['Mobile',profileView.profile_mobile||profileView.mobile],['Email',profileView.profile_email],['Gender',profileView.profile_gender],['Date of Birth',profileView.profile_dob?String(profileView.profile_dob).slice(0,10):''],['Address',profileView.profile_address]].map(([l,v])=><div key={l} style={{display:'flex',justifyContent:'space-between',gap:12,padding:'9px 0',borderBottom:'1px solid var(--line)'}}><span className="muted">{l}</span><span style={{fontWeight:600,textAlign:'right',color:String(v||'').trim()?'inherit':'#b7791f'}}>{String(v||'').trim()||'Missing'}</span></div>)}
           <div style={{marginTop:12}}><button className="btn" onClick={()=>setProfileView(null)}>Band karein</button></div>
         </div>
       </div>}
-      {ledger && (()=>{
-        const rows=[...ledger.rows].sort((a,b)=>String(a.salary_month).localeCompare(String(b.salary_month)));
-        let run=0;
-        const lines=rows.map(x=>{
-          const net=num(x.net_salary), paid=num(x.paid_amount), bal=Math.max(0,net-paid), inproc=num(x.in_process_amount);
-          run+=net-paid;
-          const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:['Unpaid','#c0392b'];
-          const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + ');
-          return {x,net,paid,bal,st,modes,run};
-        });
-        const totNet=lines.reduce((a,l)=>a+l.net,0), totPaid=lines.reduce((a,l)=>a+l.paid,0), totBal=lines.reduce((a,l)=>a+l.bal,0);
-        const monthName=(m)=>{ if(!/^\d{4}-\d{2}$/.test(m||'')) return m||''; const [y,mo]=m.split('-').map(Number); return new Date(y,mo-1,1).toLocaleDateString('en-IN',{month:'short',year:'numeric'}); };
-        return <div className="modal"><div className="modalbox" style={{maxWidth:900}}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>{ledger.emp.name} · Salary Ledger</h2><div className="muted">{ledger.emp.employee_code} · {ledger.emp.department||'-'} · {ledger.emp.location||'-'}</div></div><button className="btn" onClick={()=>setLedger(null)}>Close</button></div>
-          {error && <div className="error" style={{marginTop:10}}>{error}</div>}
-          <div className="muted" style={{margin:'10px 0'}}>Kul Payable: <strong>{money(totNet)}</strong> · Kul Paid: <strong style={{color:'#1e8e3e'}}>{money(totPaid)}</strong> · Kul Baaki: <strong style={totBal>0.5?{color:'#c0392b'}:undefined}>{money(totBal)}</strong></div>
-          <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Mahina</th><th>Present</th><th>Salary Payable</th><th>Paid</th><th>Baaki</th><th>Running Baaki</th><th>Status</th></tr></thead><tbody>
-            {lines.map(({x,net,paid,bal,st,modes,run:rb})=><tr key={x.id||x.salary_month}>
-              <td>{monthName(x.salary_month)}</td>
-              <td>{x.present_days}</td>
-              <td><strong>{money(net)}</strong></td>
-              <td>{paid>0?money(paid):'-'}{(modes||x.last_paid_at)&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?(modes?' · ':'')+dmy(x.last_paid_at):''}</div>}</td>
-              <td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td>
-              <td>{money(rb)}</td>
-              <td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td>
-            </tr>)}
-            {!lines.length && <tr><td colSpan="7" className="muted">{ledger.loading?'Loading…':'Is employee ki koi salary abhi process nahi hui. Salary tab me "Process Salary" chalayein.'}</td></tr>}
-            {lines.length>0 && <tr style={{fontWeight:800}}><td>Total</td><td></td><td>{money(totNet)}</td><td>{money(totPaid)}</td><td>{money(totBal)}</td><td></td><td></td></tr>}
-          </tbody></table></div>
-          <p className="muted" style={{fontSize:12,marginTop:8}}>Sirf wahi mahine dikhte hain jinki salary process ho chuki hai. Paid wahi hai jo Expense Payment Voucher me "paid" mark hua hai.</p>
-        </div></div>; })()}
     </>}
 
     {tab==='dashboard' && <HRDashboard />}
@@ -544,16 +645,17 @@ export function HRAttendancePage() {
         <div style={{display:'flex',gap:8,margin:'4px 0 10px'}}>
           <button className={'btn'+(attTab==='present'?' primary':'')} onClick={()=>setAttTab('present')}>Present ({presentShown.length})</button>
           <button className={'btn'+(attTab==='absent'?' primary':'')} onClick={()=>setAttTab('absent')} disabled={!attDay} title={attDay?'':'Absent dekhne ke liye din chunein'}>Absent ({absentShown.length})</button>
+          <button className="btn" style={{marginLeft:'auto'}} onClick={()=>setAttHideDL(v=>!v)} title="Department aur Location columns dikhayein ya chhupayein">{attHideDL?'Show':'Hide'} Department / Location</button>
         </div>
         <div className="muted" style={{marginBottom:8}}>Naam par click karne se wo employee Disable ho jata hai (phir dashboard me absent nahi dikhega). Dobara Enable Employees tab se.</div>
         {attTab==='present'
-        ? <table className="table reportTable"><thead><tr><th>Date</th><th>Employee</th><th>Department</th><th>Location</th><th>First In</th><th>Last Out</th><th>Status</th><th>Late</th><th>Hours</th><th>OT</th></tr></thead><tbody>
-          {presentShown.map(x=>{ const ee=empById(x.employee_id); return <tr key={x.id} style={rowTint(x)}><td>{dmy(x.work_date)}</td><td><a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(x.employee_id,x.employee_name);}}>{x.employee_name}</a></td><td>{ee.department||'-'}</td><td>{ee.location||'-'}</td><td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={inTone(x)}>{x.status}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:undefined}>{lateText(x.late_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td></tr>; })}
-          {!presentShown.length&&<tr><td colSpan="10" className="muted">No attendance records.</td></tr>}
+        ? <table className="table reportTable"><thead><tr><th>Date</th><th>Employee</th>{!attHideDL&&<><th>Department</th><th>Location</th></>}<th>First In</th><th>Last Out</th><th>Status</th><th>Late</th><th>Hours</th><th>OT</th></tr></thead><tbody>
+          {presentShown.map(x=>{ const ee=empById(x.employee_id); return <tr key={x.id} style={rowTint(x)}><td>{dmy(x.work_date)}</td><td><div style={{display:'flex',alignItems:'center',gap:8}}>{avatar(ee.photo_url,x.employee_name)}<a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(x.employee_id,x.employee_name);}}>{x.employee_name}</a></div></td>{!attHideDL&&<><td>{ee.department||'-'}</td><td>{ee.location||'-'}</td></>}<td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={inTone(x)}>{x.status}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:undefined}>{lateText(x.late_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td></tr>; })}
+          {!presentShown.length&&<tr><td colSpan={attHideDL?8:10} className="muted">No attendance records.</td></tr>}
         </tbody></table>
-        : <table className="table reportTable"><thead><tr><th>Date</th><th>Code</th><th>Employee</th><th>Department</th><th>Location</th><th>Status</th></tr></thead><tbody>
-          {absentShown.map(e=><tr key={e.id} style={{background:'rgba(192,57,43,.10)'}}><td>{dmy(attDay)}</td><td>{e.employee_code}</td><td><a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(e.id,e.name);}}>{e.name}</a></td><td>{e.department||'-'}</td><td>{e.location||'-'}</td><td style={{color:'#c0392b',fontWeight:700}}>Absent</td></tr>)}
-          {!absentShown.length&&<tr><td colSpan="6" className="muted">Koi absent nahi.</td></tr>}
+        : <table className="table reportTable"><thead><tr><th>Date</th><th>Code</th><th>Employee</th>{!attHideDL&&<><th>Department</th><th>Location</th></>}<th>Status</th></tr></thead><tbody>
+          {absentShown.map(e=><tr key={e.id} style={{background:'rgba(192,57,43,.10)'}}><td>{dmy(attDay)}</td><td>{e.employee_code}</td><td><div style={{display:'flex',alignItems:'center',gap:8}}>{avatar(e.photo_url,e.name)}<a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(e.id,e.name);}}>{e.name}</a></div></td>{!attHideDL&&<><td>{e.department||'-'}</td><td>{e.location||'-'}</td></>}<td style={{color:'#c0392b',fontWeight:700}}>Absent</td></tr>)}
+          {!absentShown.length&&<tr><td colSpan={attHideDL?4:6} className="muted">Koi absent nahi.</td></tr>}
         </tbody></table>}
       </div>
     </>}
@@ -580,12 +682,17 @@ export function HRAttendancePage() {
     </div>}
 
     {tab==='salary' && <>
-      <div className="card tableWrap"><div className="toolbar"><div className="field"><label>Salary Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div><div className="field"><label>Employee dhundhein</label><input value={salSearch} onChange={e=>setSalSearch(e.target.value)} placeholder="naam ya code"/></div><button className="btn primary" onClick={processSalary} disabled={busy}>{busy?'Processing…':'Process Salary'}</button></div>
+      <div className="card tableWrap"><div className="toolbar"><div className="field"><label>Salary Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div><div className="field"><label>Employee dhundhein</label><input value={salSearch} onChange={e=>setSalSearch(e.target.value)} placeholder="naam ya code"/></div><button className="btn primary" onClick={processSalary} disabled={busy}>{busy?'Processing…':'Process Salary'}</button><button className="btn" style={{alignSelf:'flex-end'}} onClick={exportSalary} disabled={!salaries.length} title="Screen par dikh rahi salary Excel me download karein">Export Excel</button></div>
         <p className="muted" style={{margin:'6px 0'}}>Process Salary ke baad kisi employee ki <strong>Slip</strong> kholein. Slip me Extra Sundays/Nights, Holiday, Advance aur PL Loan bhar sakte hain. Per-day = Salary ÷ {MONTH_DAYS}. Weekly off + holiday paid hain, off din par aaye to Extra me jodte hain, aur {PAID_LEAVES} paid leave absent me se adjust hoti hai.</p>
         <table className="table reportTable"><thead><tr><th>Employee</th><th>Present</th><th>Late Days</th><th>OT Hrs</th><th>Basic Earned</th><th>Allowances</th><th>Extra</th><th>Deductions</th><th>Net Salary</th><th>Paid</th><th>Baaki</th><th>Status</th><th></th></tr></thead><tbody>
-          {salaries.filter(x=>{const emp=employees.find(z=>String(z.id)===String(x.employee_id)); if(emp&&emp.active===false) return false; const q=salSearch.trim().toLowerCase();return !q||String(x.employee_name||'').toLowerCase().includes(q)||String(x.employee_code||'').toLowerCase().includes(q);}).map(x=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); return <tr key={x.id}><td><a href="#" title="Attendance dekhein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();openAttendance(x);}}>{x.employee_name}</a></td><td>{x.present_days}</td><td>{x.late_days||'-'}</td><td>{x.overtime_hours}</td><td>{m.basicAmt.toFixed(2)}</td><td>{Number(x.allowances||0).toFixed(2)}</td><td>{(m.extraAmt+m.otAmt).toFixed(2)}</td><td>{(m.holAmt+m.lateAmt+num(x.advance)+num(x.pl_loan)).toFixed(2)}</td><td><strong>{m.net.toFixed(2)}</strong></td>{(()=>{ const net=m.net,paid=num(x.paid_amount),bal=Math.max(0,net-paid),inproc=num(x.in_process_amount); const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:['Unpaid','#c0392b']; const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + '); return <><td>{paid>0?money(paid):'-'}{modes&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?' · '+dmy(x.last_paid_at):''}</div>}</td><td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td><td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td></>; })()}<td><button className="btn" onClick={()=>openSlipPopup(x)}>Slip</button></td></tr>; })}
+          {salShown().map(x=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); return <tr key={x.id}><td><a href="#" title="Attendance dekhein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();openAttendance(x);}}>{x.employee_name}</a></td><td>{x.present_days}</td><td>{x.late_days||'-'}</td><td>{x.overtime_hours}</td><td>{m.basicAmt.toFixed(2)}</td><td>{Number(x.allowances||0).toFixed(2)}</td><td>{(m.extraAmt+m.otAmt).toFixed(2)}</td><td>{(m.holAmt+m.lateAmt+num(x.advance)+num(x.pl_loan)).toFixed(2)}</td><td><strong>{m.net.toFixed(2)}</strong></td>{(()=>{ const net=m.net,paid=num(x.paid_amount),bal=Math.max(0,net-paid),inproc=num(x.in_process_amount); const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:['Unpaid','#c0392b']; const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + '); return <><td>{paid>0?money(paid):'-'}{modes&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?' · '+dmy(x.last_paid_at):''}</div>}</td><td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td><td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td></>; })()}<td><button className="btn" onClick={()=>openSlipPopup(x)}>Slip</button></td></tr>; })}
           {!salaries.length&&<tr><td colSpan="13" className="muted">Is mahine ki salary abhi nahi nikli. "Process Salary" dabayein.</td></tr>}
         </tbody></table></div>
+      {slip && !attView && <div className="modal"><div className="modalbox" style={{maxWidth:720}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>Salary Slip</h2><div className="muted">{slip.employee_code} · {slip.department||'-'} · {slip.location||'-'}</div></div><button className="btn" onClick={()=>setSlip(null)}>Close</button></div>
+          {renderSlip()}
+        </div></div>}
+    </>}
       {attView && (()=>{ const rows=attView.rows; const days=rows.reduce((a,r)=>a+(r.status==='Present'?1:r.status==='Half Day'?0.5:0),0); const halfDays=rows.filter(r=>r.status==='Half Day').length; const absDays=rows.filter(r=>r.status==='Absent').length; const lateDays=rows.filter(r=>Number(r.late_minutes)>0).length; const hrs=rows.reduce((a,r)=>a+num(r.work_hours),0); const ot=rows.reduce((a,r)=>a+num(r.overtime_hours),0);
         const dow=(d)=>{ const t=new Date(dateText(d)+'T00:00:00'); return isNaN(t)?'':t.toLocaleDateString('en-IN',{weekday:'short'}); };
         const attEmp=employees.find(z=>String(z.id)===String(attView.employee_id))||{};
@@ -622,9 +729,9 @@ export function HRAttendancePage() {
           w.document.close();
         };
         return <div className="modal"><div className="modalbox" style={{maxWidth:1040,width:'min(1040px,100%)'}}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>{attView.name} · {attPop==='salary'?'Salary':'Attendance'}</h2><div className="muted">{attView.code} · {attView.month}</div></div><div style={{display:'flex',gap:8,alignItems:'center'}}>{attPop==='attendance'&&<button className="btn" title="Is mahine ki attendance PDF me (print window me 'Save as PDF' chunein)" onClick={pdfAtt}>⬇ PDF</button>}<button className="btn" onClick={()=>{setAttView(null);setSlip(null);setAttPop('attendance');}}>Close</button></div></div>
-          <div className="tabs" style={{margin:'12px 0 4px'}}><button className={'btn'+(attPop==='attendance'?' primary':'')} onClick={()=>setAttPop('attendance')}>Attendance</button><button className={'btn'+(attPop==='salary'?' primary':'')} onClick={showAttSalary}>Salary</button></div>
-          {attPop==='salary' ? (slip ? renderSlip() : <div className="muted" style={{padding:'18px 4px'}}>{attView.salaryChecked?'Is mahine ki salary abhi process nahi hui. HR > Salary me "Process Salary" chalayein.':'Loading…'}</div>) : <>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>{attView.name} · {attPop==='salary'?'Salary':attPop==='ledger'?'Salary Ledger':'Attendance'}</h2><div className="muted">{attView.code} · {attView.month}</div></div><div style={{display:'flex',gap:8,alignItems:'center'}}>{attPop==='attendance'&&<button className="btn" title="Is mahine ki attendance PDF me (print window me 'Save as PDF' chunein)" onClick={pdfAtt}>⬇ PDF</button>}<button className="btn" onClick={()=>{setAttView(null);setSlip(null);setLedger(null);setAttPop('attendance');}}>Close</button></div></div>
+          <div className="tabs" style={{margin:'12px 0 4px'}}><button className={'btn'+(attPop==='attendance'?' primary':'')} onClick={()=>setAttPop('attendance')}>Attendance</button><button className={'btn'+(attPop==='salary'?' primary':'')} onClick={showAttSalary}>Salary</button><button className={'btn'+(attPop==='ledger'?' primary':'')} onClick={showAttLedger}>Ledger</button></div>
+          {attPop==='ledger' ? renderLedger() : attPop==='salary' ? (slip ? renderSlip() : <div className="muted" style={{padding:'18px 4px'}}>{attView.salaryChecked?'Is mahine ki salary abhi process nahi hui. HR > Salary me "Process Salary" chalayein.':'Loading…'}</div>) : <>
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}
           <div className="muted" style={{margin:'10px 0'}}>Present: <strong>{days}</strong> din{halfDays>0&&<> (Half Day: <strong>{halfDays}</strong>)</>}{absDays>0&&<> · Absent (kam ghante): <strong>{absDays}</strong></>} · Late: <strong>{lateDays}</strong> din · Work: <strong>{hm(hrs)==='-'?'0 min':hm(hrs)}</strong> · OT: <strong>{hm(ot)==='-'?'0 min':hm(ot)}</strong></div>
           <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Work Hrs</th><th>OT Hrs</th><th></th></tr></thead><tbody>
@@ -637,10 +744,5 @@ export function HRAttendancePage() {
           </tbody></table></div>
           </>}
         </div></div>; })()}
-      {slip && !attView && <div className="modal"><div className="modalbox" style={{maxWidth:720}}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>Salary Slip</h2><div className="muted">{slip.employee_code} · {slip.department||'-'} · {slip.location||'-'}</div></div><button className="btn" onClick={()=>setSlip(null)}>Close</button></div>
-          {renderSlip()}
-        </div></div>}
-    </>}
   </div>;
 }
