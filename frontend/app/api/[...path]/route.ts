@@ -540,6 +540,7 @@ async function ensureHRSchemas(){
   for(const c of ["extra_days","holiday_days","advance","pl_loan"])await pool.query("ALTER TABLE hr_salary ADD COLUMN IF NOT EXISTS "+c+" numeric NOT NULL DEFAULT 0");
   await pool.query("ALTER TABLE hr_salary ADD COLUMN IF NOT EXISTS present_override numeric");
   await pool.query("ALTER TABLE hr_salary ADD COLUMN IF NOT EXISTS late_cut numeric");
+  await pool.query("ALTER TABLE hr_salary ADD COLUMN IF NOT EXISTS ot_override numeric");
   await pool.query("ALTER TABLE hr_salary ADD COLUMN IF NOT EXISTS paid_on date");
   await pool.query("CREATE TABLE IF NOT EXISTS hr_department_timing (department text PRIMARY KEY, start_time text NOT NULL DEFAULT '09:30', grace_minutes integer NOT NULL DEFAULT 0)");
   await pool.query("ALTER TABLE hr_department_timing ADD COLUMN IF NOT EXISTS office_hours numeric NOT NULL DEFAULT 0");
@@ -1941,8 +1942,10 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       await ensureHRSchemas();
       const id=idOf(b.id); if(!id)return Response.json({error:"Attendance id zaroori hai."},{status:400});
       const ok=b.ok===true||b.ok==="true"||b.ok===1;
-      const r=await pool.query("UPDATE hr_attendance SET late_ok=$2,late_minutes=CASE WHEN $2 THEN 0 ELSE late_minutes END WHERE id=$1 RETURNING to_char(work_date,'YYYY-MM') AS month",[id,ok]);
+      const r=await pool.query("UPDATE hr_attendance SET late_ok=$2,late_minutes=CASE WHEN $2 THEN 0 ELSE late_minutes END WHERE id=$1 RETURNING employee_id,to_char(work_date,'YYYY-MM') AS month",[id,ok]);
       if(!r.rowCount)return Response.json({error:"Attendance row nahi mili."},{status:404});
+      // Late din badle to us mahine ka late cut dobara auto ho (purana saved late_cut hat jaye).
+      await pool.query("UPDATE hr_salary SET late_cut=NULL WHERE employee_id=$1 AND salary_month=$2",[r.rows[0].employee_id,r.rows[0].month]).catch(()=>{});
       if(!ok)await hrRecalcLate(String(r.rows[0].month)); // late wapas nikalta hai
       return Response.json({success:true});
     }
@@ -2038,7 +2041,8 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       const e=(await pool.query("SELECT * FROM hr_employee WHERE id=$1",[id])).rows[0];
       if(!e)return Response.json({error:"Employee not found."},{status:404});
       await hrSalaryOne(pool,e,month,b);
-      if(b.late_cut!==undefined&&b.late_cut!==null&&b.late_cut!=="")await pool.query("UPDATE hr_salary SET late_cut=$1 WHERE employee_id=$2 AND salary_month=$3",[Math.max(0,Number(b.late_cut)||0),id,month]);
+      // late_cut null/khali = auto (late din ke hisaab se); number = HR ne haath se badla.
+      if(b.late_cut!==undefined)await pool.query("UPDATE hr_salary SET late_cut=$1 WHERE employee_id=$2 AND salary_month=$3",[(b.late_cut===null||b.late_cut==="")?null:Math.max(0,Number(b.late_cut)||0),id,month]);
       const r=await pool.query(HR_SALARY_SELECT,[month]);
       const row=r.rows.find((x:any)=>Number(x.employee_id)===id);
       return Response.json({success:true,salary:row,salaries:await onlyActiveSalaryRows(r.rows)});

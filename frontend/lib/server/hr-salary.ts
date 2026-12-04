@@ -25,21 +25,23 @@ export async function hrSalaryOne(pool: any, e: any, month: string, adj: any | n
   const cur: any = {
     extra_days: n(old.extra_days), holiday_days: n(old.holiday_days), advance: n(old.advance), pl_loan: n(old.pl_loan),
     present_override: old.present_override === null || old.present_override === undefined ? null : n(old.present_override),
+    ot_override: old.ot_override === null || old.ot_override === undefined ? null : n(old.ot_override),
     paid_on: old.paid_on || null,
   };
   if (adj) {
     for (const k of ["extra_days", "holiday_days", "advance", "pl_loan"]) if (k in adj) cur[k] = Math.max(0, n(adj[k]));
     if ("present_override" in adj) cur.present_override = adj.present_override === null || adj.present_override === "" ? null : Math.max(0, n(adj.present_override));
+    if ("ot_override" in adj) cur.ot_override = adj.ot_override === null || adj.ot_override === "" ? null : Math.max(0, n(adj.ot_override));
     if ("paid_on" in adj) cur.paid_on = /^\d{4}-\d{2}-\d{2}$/.test(String(adj.paid_on || "")) ? String(adj.paid_on) : null;
   }
   const present = cur.present_override !== null ? cur.present_override : n(att.rows[0]?.present);
-  const ot = n(att.rows[0]?.ot);
+  const ot = cur.ot_override !== null ? cur.ot_override : n(att.rows[0]?.ot);
   const f = hrSalaryFigures(e, present, ot, cur);
   await pool.query(
-    `INSERT INTO hr_salary (employee_id,salary_month,working_days,present_days,overtime_hours,basic_earned,allowances,overtime_amount,net_salary,status,extra_days,holiday_days,advance,pl_loan,present_override,paid_on)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PROCESSED',$10,$11,$12,$13,$14,$15)
-     ON CONFLICT(employee_id,salary_month) DO UPDATE SET working_days=EXCLUDED.working_days,present_days=EXCLUDED.present_days,overtime_hours=EXCLUDED.overtime_hours,basic_earned=EXCLUDED.basic_earned,allowances=EXCLUDED.allowances,overtime_amount=EXCLUDED.overtime_amount,net_salary=EXCLUDED.net_salary,status='PROCESSED',extra_days=EXCLUDED.extra_days,holiday_days=EXCLUDED.holiday_days,advance=EXCLUDED.advance,pl_loan=EXCLUDED.pl_loan,present_override=EXCLUDED.present_override,paid_on=EXCLUDED.paid_on`,
-    [e.id, month, HR_MONTH_DAYS, present, ot, f.basicEarned, f.allowances, f.otAmount, f.net, cur.extra_days, cur.holiday_days, cur.advance, cur.pl_loan, cur.present_override, cur.paid_on]);
+    `INSERT INTO hr_salary (employee_id,salary_month,working_days,present_days,overtime_hours,basic_earned,allowances,overtime_amount,net_salary,status,extra_days,holiday_days,advance,pl_loan,present_override,paid_on,ot_override)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PROCESSED',$10,$11,$12,$13,$14,$15,$16)
+     ON CONFLICT(employee_id,salary_month) DO UPDATE SET working_days=EXCLUDED.working_days,present_days=EXCLUDED.present_days,overtime_hours=EXCLUDED.overtime_hours,basic_earned=EXCLUDED.basic_earned,allowances=EXCLUDED.allowances,overtime_amount=EXCLUDED.overtime_amount,net_salary=EXCLUDED.net_salary,status='PROCESSED',extra_days=EXCLUDED.extra_days,holiday_days=EXCLUDED.holiday_days,advance=EXCLUDED.advance,pl_loan=EXCLUDED.pl_loan,present_override=EXCLUDED.present_override,paid_on=EXCLUDED.paid_on,ot_override=EXCLUDED.ot_override`,
+    [e.id, month, HR_MONTH_DAYS, present, ot, f.basicEarned, f.allowances, f.otAmount, f.net, cur.extra_days, cur.holiday_days, cur.advance, cur.pl_loan, cur.present_override, cur.paid_on, cur.ot_override]);
 }
 
 // Salary list / slip ke liye: employee ki detail + late summary ke saath.
