@@ -1,5 +1,14 @@
 import { salesmanMasterList, salesmanMasterWrite } from "../../../lib/server/salesman-master";
 import { hrSalaryOne, HR_SALARY_SELECT, HR_SALARY_SELECT_PLAIN } from "../../../lib/server/hr-salary";
+
+// Salary list se disabled (active=false) employees hata deta hai.
+async function onlyActiveSalaryRows(rows:any[]):Promise<any[]>{
+  try{
+    const a=await pool.query("SELECT id FROM hr_employee WHERE active=true");
+    const ok=new Set(a.rows.map((x:any)=>String(x.id)));
+    return rows.filter((x:any)=>ok.has(String(x.employee_id)));
+  }catch(_e){ return rows; }
+}
 import { types } from "pg";
 import { pool, secret, auth, num, idOf, ymd, columns, addColumns, dateWhere, json, normKey, rowGetter, importDate, importAmount } from "../../../lib/server/common";
 import { ensureTaxInvoiceRecordColumns, saleRegisterReport, paymentReceivableReport } from "../../../lib/server/reports-sales";
@@ -525,6 +534,7 @@ async function ensureHRSchemas(){
   await pool.query("ALTER TABLE hr_employee ADD COLUMN IF NOT EXISTS user_id bigint");
   await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS late_minutes integer NOT NULL DEFAULT 0");
   await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS single_punch boolean NOT NULL DEFAULT false");
+  await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS late_ok boolean NOT NULL DEFAULT false");
   await pool.query("ALTER TABLE hr_attendance ADD COLUMN IF NOT EXISTS punch_count integer NOT NULL DEFAULT 0");
   // Department-wise duty time: late = first_in - (start_time + grace)
   for(const c of ["extra_days","holiday_days","advance","pl_loan"])await pool.query("ALTER TABLE hr_salary ADD COLUMN IF NOT EXISTS "+c+" numeric NOT NULL DEFAULT 0");
@@ -623,10 +633,10 @@ async function hrRecalcLate(month:string){
       WHERE a2.first_in IS NOT NULL AND a2.last_out IS NOT NULL AND NOT a2.single_punch AND a2.status IN ('Present','Half Day','Absent')
         AND ($1='' OR to_char(a2.work_date,'YYYY-MM')=$1)
     ) x WHERE a.id=x.id AND a.status<>x.st`,[month]);
-  await pool.query(`UPDATE hr_attendance a SET late_minutes=COALESCE((
+  await pool.query(`UPDATE hr_attendance a SET late_minutes=CASE WHEN a.late_ok THEN 0 ELSE COALESCE((
       SELECT GREATEST(0,FLOOR(EXTRACT(EPOCH FROM ((a.first_in AT TIME ZONE 'Asia/Kolkata')::time-(t.start_time::time+(t.grace_minutes::text||' minutes')::interval)))/60))::int
       FROM hr_employee e JOIN hr_department_timing t ON lower(trim(t.department))=lower(trim(e.department))
-      WHERE e.id=a.employee_id AND a.status IN ('Present','Half Day') AND a.first_in IS NOT NULL),0)
+      WHERE e.id=a.employee_id AND a.status IN ('Present','Half Day') AND a.first_in IS NOT NULL),0) END
     WHERE ($1='' OR to_char(a.work_date,'YYYY-MM')=$1)`,[month]);
   // OT: jis department me Office Hours set hain wahan OT punch se nikalta hai (machine ka OT use nahi hota).
   // Office end = duty start + office hours. Office end ke baad ka extra time tabhi OT jab "OT Start After" minutes ya zyada ho (kam extra = OT nahi).
@@ -1220,7 +1230,9 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
         await ensureEpvSchema().catch(()=>{});
         let r:any;
         try{ r=await pool.query(forEmp(HR_SALARY_SELECT),qArgs); }catch(_e){ r=await pool.query(forEmp(HR_SALARY_SELECT_PLAIN),qArgs); }
-        return Response.json({salaries:r.rows,rows:r.rows});
+        // Month ki poori list me disabled employees na aayein; employee_id ledger (single employee) me purani salary dikhti rahe.
+        const salRows=empId?r.rows:await onlyActiveSalaryRows(r.rows);
+        return Response.json({salaries:salRows,rows:salRows});
       }
     }
     if(p==="admin/nav-tabs"){
@@ -1925,6 +1937,15 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       await pool.query("DELETE FROM hr_weekly_off WHERE lower(btrim(department))=lower($1)",[dept]);
       return Response.json({success:true});
     }
+    if(p==="hr/attendance/late-ok"){
+      await ensureHRSchemas();
+      const id=idOf(b.id); if(!id)return Response.json({error:"Attendance id zaroori hai."},{status:400});
+      const ok=b.ok===true||b.ok==="true"||b.ok===1;
+      const r=await pool.query("UPDATE hr_attendance SET late_ok=$2,late_minutes=CASE WHEN $2 THEN 0 ELSE late_minutes END WHERE id=$1 RETURNING to_char(work_date,'YYYY-MM') AS month",[id,ok]);
+      if(!r.rowCount)return Response.json({error:"Attendance row nahi mili."},{status:404});
+      if(!ok)await hrRecalcLate(String(r.rows[0].month)); // late wapas nikalta hai
+      return Response.json({success:true});
+    }
     if(p==="hr/attendance/recalc"){
       await ensureHRSchemas();
       await hrRecalcLate(String(b.month||"").trim());
@@ -2007,7 +2028,8 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       const emps=await pool.query("SELECT * FROM hr_employee WHERE active=true ORDER BY id");
       for(const e of emps.rows)await hrSalaryOne(pool,e,month,null);
       const r=await pool.query(HR_SALARY_SELECT,[month]);
-      return Response.json({success:true,salaries:r.rows,rows:r.rows});
+      const salRows=await onlyActiveSalaryRows(r.rows);
+      return Response.json({success:true,salaries:salRows,rows:salRows});
     }
     if(p==="hr/salary/adjust"){
       await ensureHRSchemas();
@@ -2019,7 +2041,7 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
       if(b.late_cut!==undefined&&b.late_cut!==null&&b.late_cut!=="")await pool.query("UPDATE hr_salary SET late_cut=$1 WHERE employee_id=$2 AND salary_month=$3",[Math.max(0,Number(b.late_cut)||0),id,month]);
       const r=await pool.query(HR_SALARY_SELECT,[month]);
       const row=r.rows.find((x:any)=>Number(x.employee_id)===id);
-      return Response.json({success:true,salary:row,salaries:r.rows});
+      return Response.json({success:true,salary:row,salaries:await onlyActiveSalaryRows(r.rows)});
     }
     if(p==="admin/nav-tabs"){
       const label=String(b.label||"").trim(); if(!label)return Response.json({error:"Tab name is required."},{status:400});

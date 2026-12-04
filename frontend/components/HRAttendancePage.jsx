@@ -10,7 +10,8 @@ import { punchCells } from '../lib/punchView';
 const emptyEmployee = { employee_code:'', name:'', department:'', designation:'', location:'', mobile:'', photo_url:'', joining_date:'', machine_user_id:'', basic_salary:'', hra:'', other_allowance:'', overtime_rate:'' };
 const timeIST = (v) => { if(!v) return '-'; const d=new Date(v); return isNaN(d)?'-':d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Kolkata'}); };
 const dateText = (v) => String(v||'').slice(0,10);
-const LATE_PER_CUT = 5; // itne late par 1 din ki salary katti hai (slip me manual kam/zyada ho sakta hai)
+// Late cut: 4 late = aadha din, 6 late = 1 poora din (har 6 par 1 din, bacha 4 ya 5 par aadha). Slip me manual badal sakte hain.
+const lateCutFor = (n) => { n = Math.floor(num(n)); const full = Math.floor(n/6), rem = n%6; return full + (rem>=4 ? 0.5 : 0); };
 const PAID_LEAVES = 1; // mahine me 1 paid leave, absent me se adjust hoti hai
 const MONTH_DAYS = 30; // per-day = salary / 30 (Excel slip jaisa)
 const num = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -32,7 +33,7 @@ const slipMath = (r, f) => {
   const paidDays = Math.max(0, MONTH_DAYS-preJoin-absent);
   const basicAmt = perDay*paidDays;
   const net = basicAmt + allow + otAmt + extraAmt - holAmt - lateAmt - num(f.advance) - num(f.pl_loan);
-  return { perDay, extraAmt, holAmt, lateAmt, allow, otAmt, net, absent, absentRaw, plUsed, off, offWorked, paidDays, basicAmt };
+  return { perDay, extraAmt, holAmt, lateAmt, allow, otAmt, net, absent, absentRaw, plUsed, off, wk: num(f.wk), hol: num(f.hol), working, offWorked, paidDays, basicAmt };
 };
 const hm = (h) => { const t=Math.round(Number(h||0)*60); if(!(t>0)) return '-'; const hh=Math.floor(t/60), mm=t%60; return hh>0 ? hh+' hrs '+mm+' min' : mm+' min'; };
 const istDate = (offsetDays=0) => new Date(Date.now()+19800000+offsetDays*86400000).toISOString().slice(0,10);
@@ -65,12 +66,12 @@ export function HRAttendancePage() {
   const [profileView,setProfileView]=useState(null);
   const [offSet,setOffSet]=useState({weekly_off:[],holidays:[]});
   // Slip ke liye: is mahine ke off din (Sunday/weekly off/holiday), off din par aaye din, joining se pehle ke din
-  const salCtx=(empId,month)=>{ const e=employees.find(z=>String(z.id)===String(empId))||{}; const [y,m]=String(month||'').split('-').map(Number); if(!y||!m) return {off:0,offWorked:0,preJoin:0,days:MONTH_DAYS};
-    const n=new Date(y,m,0).getDate(); const jd=String(e.joining_date||'').slice(0,10); let off=0,offWorked=0,preJoin=0;
+  const salCtx=(empId,month)=>{ const e=employees.find(z=>String(z.id)===String(empId))||{}; const [y,m]=String(month||'').split('-').map(Number); if(!y||!m) return {off:0,wk:0,hol:0,offWorked:0,preJoin:0,days:MONTH_DAYS};
+    const n=new Date(y,m,0).getDate(); const jd=String(e.joining_date||'').slice(0,10); let off=0,wk=0,hol=0,offWorked=0,preJoin=0;
     const worked={}; attendance.forEach(r=>{ if(String(r.employee_id)!==String(empId)) return; const v=r.status==='Half Day'?0.5:(r.status==='Present'?1:0); if(v) worked[String(r.work_date||'').slice(0,10)]=v; });
-    for(let i=1;i<=n;i++){ const k=y+'-'+String(m).padStart(2,'0')+'-'+String(i).padStart(2,'0'); if(/^\d{4}-\d{2}-\d{2}$/.test(jd)&&k<jd){ preJoin++; continue; } if(new Date(k+'T00:00:00Z').getUTCDay()===0||offInfo(e,k,offSet)){ off++; offWorked+=worked[k]||0; } }
-    return {off,offWorked,preJoin,days:n}; };
-  const lateCutOf=(r)=>(r.late_cut!==null&&r.late_cut!==undefined&&r.late_cut!=='')?num(r.late_cut):Math.floor(num(r.late_days)/LATE_PER_CUT);
+    for(let i=1;i<=n;i++){ const k=y+'-'+String(m).padStart(2,'0')+'-'+String(i).padStart(2,'0'); if(/^\d{4}-\d{2}-\d{2}$/.test(jd)&&k<jd){ preJoin++; continue; } const oi=offInfo(e,k,offSet); if(new Date(k+'T00:00:00Z').getUTCDay()===0||oi){ off++; if(String(oi).startsWith('Holiday')) hol++; else wk++; offWorked+=worked[k]||0; } }
+    return {off,wk,hol,offWorked,preJoin,days:n}; };
+  const lateCutOf=(r)=>(r.late_cut!==null&&r.late_cut!==undefined&&r.late_cut!=='')?num(r.late_cut):lateCutFor(r.late_days);
   const extraOf=(r,c)=>num(r.extra_days)>0?num(r.extra_days):c.offWorked;
   useEffect(()=>{ (async()=>{ try{ const o=await get('/hr/off-settings'); setOffSet({weekly_off:o.weekly_off||[],holidays:o.holidays||[]}); }catch(_){} })(); },[tab]);
   const [photo,setPhoto]=useState(null); // {name,src}
@@ -105,6 +106,7 @@ export function HRAttendancePage() {
     try { const r=await get('/hr/salary?month=&employee_id='+e.id); setLedger({emp:e,rows:r.salaries||r.rows||[],loading:false}); }
     catch(err){ setError(err.message||'Ledger load nahi hua.'); setLedger({emp:e,rows:[],loading:false}); }
   };
+  const [attPop,setAttPop]=useState('attendance'); // attendance popup ka tab: attendance | salary
   const [attView,setAttView]=useState(null); // {employee_id,name,month,rows,loading}
   const [slipForm,setSlipForm]=useState({});
   // department timing
@@ -245,13 +247,69 @@ export function HRAttendancePage() {
 
   const openAttendance=async(x)=>{
     const mth=x.salary_month||month;
-    setAttView({employee_id:x.employee_id,name:x.employee_name,code:x.employee_code,month:mth,rows:[],loading:true}); setError('');
+    setAttPop('attendance'); setSlip(null); setAttView({employee_id:x.employee_id,name:x.employee_name,code:x.employee_code,month:mth,rows:[],loading:true}); setError('');
     try { const r=await get('/hr/attendance?month='+mth+'&employee_id='+x.employee_id); setAttView(v=>v&&({...v,rows:r.attendance||[],loading:false})); }
     catch(err){ setError(err.message); setAttView(v=>v&&({...v,loading:false})); }
   };
+  const renderSlip=()=>{ if(!slip) return null; const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)}); const cell={border:'1px solid var(--border,#999)',padding:'10px 12px',textAlign:'center'}; const th={...cell,fontWeight:700,textTransform:'uppercase',fontSize:13}; const hd={...cell,background:'#0b3361',color:'#fff',fontWeight:800,fontSize:14,letterSpacing:.5}; const lab={...cell,background:'#e3edf9',fontWeight:800,fontSize:13}; const val={...cell,fontWeight:700,fontSize:16}; const band=['#e3edf9','#ffffff']; const sin=(k,w)=><input type="number" min="0" step="any" style={{width:w||90,textAlign:'center'}} value={slipForm[k]} onChange={e=>setSlipForm({...slipForm,[k]:e.target.value,...(k==='present'?{manual:true}:{})})}/>;
+    return <>
+          {error && <div className="error" style={{marginTop:10}}>{error}</div>}{notice && <div className="muted" style={{marginTop:10}}>{notice}</div>}
+          <table style={{borderCollapse:'collapse',width:'100%',marginTop:14,border:'2px solid #0b3361',color:'#111'}}><tbody>
+            <tr><th style={{...hd,fontSize:22,padding:'12px 8px'}} colSpan="3">CASH SALARIES</th><th style={{...hd,fontSize:18}}>EXTRA DETAILS</th></tr>
+            <tr><th style={lab}>EMPLOYEE NAME</th><td style={{...cell,background:'#fff',fontWeight:700,fontSize:17}} colSpan="2">{slip.employee_name}</td><td style={{...cell,background:'#fff',padding:0}}><div style={{display:'flex',alignItems:'stretch'}}><div style={{...lab,border:0,borderRight:'1px solid #333',flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>PAY DATE</div><div style={{flex:1,fontWeight:700,fontSize:16,padding:'10px 6px',textAlign:'center'}}>{monthEnd(slip.salary_month)}</div></div></td></tr>
+            <tr><th style={hd}>DESCRIPTION</th><th style={hd}>AMOUNT (₹)</th><th style={hd}>PER DAY (₹)</th><th style={hd}>DAYS / EXTRA</th></tr>
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>SALARY <span style={{fontWeight:400,textTransform:'none'}}>(Monthly)</span></th><td style={{...val,background:band[0]}}>{money(slip.basic_salary)}</td><td style={{...val,background:band[0]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[0]}}>{MONTH_DAYS}</td></tr>
+            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>PRESENT DAYS</th><td style={{...val,background:band[1]}}>{sin('present',80)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{num(slipForm.present)}</td></tr>
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>PRESENT EXTRA SUNDAYS OR NIGHTS</th><td style={{...val,background:band[0]}}>{sin('extra_days',80)}</td><td style={{...val,background:band[0]}}>{Math.round(m.extraAmt)}</td><td style={{...val,background:band[0]}}>{num(slipForm.extra_days)}</td></tr>
+            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>WEEKLY OFF</th><td style={{...val,background:band[1]}}>{money(m.perDay*m.wk)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{m.wk}</td></tr>
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>HOLIDAY <span style={{fontWeight:400,textTransform:'none'}}>(paid)</span></th><td style={{...val,background:band[0]}}>{money(m.perDay*m.hol)}</td><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>{m.hol}</td></tr>
+            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>ABSENT DAYS</th><td style={{...val,background:band[1]}}>{m.absent>0?'-'+money(m.perDay*m.absent):'-'}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}><input type="number" min="0" step="any" title="Absent din (auto, badal sakte hain)" style={{width:56,textAlign:'center'}} value={m.absentRaw} onChange={e=>{ const v=Math.max(0,num(e.target.value)); setSlipForm({...slipForm,present:Math.max(0,m.working-v+m.offWorked),manual:true}); }}/> − {m.plUsed} paid leave = <strong>{m.absent}</strong></td></tr>
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>PAID DAYS</th><td style={{...val,background:band[0]}}>{money(m.basicAmt)}</td><td style={{...val,background:band[0]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[0]}}>{m.paidDays}</td></tr>
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>LATE CUT <span style={{fontWeight:400,textTransform:'none'}}>(late: {num(slip.late_days)} din · 4 late = ½ din · 6 late = 1 din)</span></th><td style={{...val,background:band[0]}}>{sin('late_cut',80)}</td><td style={{...val,background:band[0]}}>{m.lateAmt>0?'-'+Math.round(m.lateAmt):'-'}</td><td style={{...val,background:band[0]}}>{num(slipForm.late_cut)}</td></tr>
+            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>HOLIDAY DEDUCTED</th><td style={{...val,background:band[1]}}>{sin('holiday_days',80)}</td><td style={{...val,background:band[1]}}>{Math.round(m.holAmt)}</td><td style={{...val,background:band[1]}}>{num(slipForm.holiday_days)}</td></tr>
+            {m.allow>0 && <tr><th style={{...lab,background:band[1],textAlign:'left'}}>ALLOWANCES (HRA + OTHER)</th><td style={{...val,background:band[1]}}>{money(m.allow)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>-</td></tr>}
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>OVERTIME (OT)</th><td style={{...val,background:band[0]}}>{m.otAmt>0?money(m.otAmt):'-'}</td><td style={{...val,background:band[0]}}>{num(slip.overtime_rate)>0?num(slip.overtime_rate)+'/hr':'-'}</td><td style={{...val,background:band[0]}}>{num(slip.overtime_hours)>0?num(slip.overtime_hours).toFixed(1)+' hr':'-'}</td></tr>
+            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>SALARY LOAN ADVANCES</th><td style={{...val,background:band[0]}}>{sin('advance')}</td><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>-</td></tr>
+            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>PL LOAN</th><td style={{...val,background:band[1]}}>{sin('pl_loan')}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>-</td></tr>
+            <tr><th style={{...lab,background:'#e2f0d9',fontSize:22,padding:'16px 8px'}}>NET SALARY</th><td style={{...cell,background:'#176b1c',color:'#fff',fontWeight:800,fontSize:26}}>{money(m.net)}</td><td style={{...val,background:'#e2f0d9'}}>-</td><td style={{...cell,background:'#eef6e8',padding:0}}><div style={{display:'flex',alignItems:'stretch'}}><div style={{...lab,border:0,borderRight:'1px solid #333',background:'#e2f0d9',flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>RELEASE DATE</div><div style={{flex:1,padding:'8px 4px',display:'flex',alignItems:'center',justifyContent:'center'}}><input type="date" value={slipForm.paid_on||''} onChange={e=>setSlipForm({...slipForm,paid_on:e.target.value})}/></div></div></td></tr>
+          </tbody></table>
+          <p className="muted" style={{marginTop:8}}>Late: {slip.late_days||0} din ({lateText(slip.late_total_minutes)}). Late Cut apne aap: 4 late = aadha din, 6 late = 1 din (har 6 par). Absent Days bhi apne aap nikalte hain; kam/zyada badal sakte hain aur Save par yaad rehta hai. Present Days badalne par wo "Manual" ho jata hai; Process Salary dobara chalane par bhi bana rehta hai.</p>
+          <div className="actions" style={{marginTop:12,display:'flex',gap:8}}>
+            <button className="btn primary" disabled={busy} onClick={()=>saveSlip(false)}>{busy?'Saving…':'Save'}</button>
+            <button className="btn" onClick={printSlip}>Print</button>
+          </div>
+    </>; };
   const openSlip=(r)=>{
     setSlip(r); setNotice(''); setError('');
     setSlipForm({present:num(r.present_days),extra_days:extraOf(r,salCtx(r.employee_id,r.salary_month)),holiday_days:num(r.holiday_days),late_cut:lateCutOf(r),advance:num(r.advance),pl_loan:num(r.pl_loan),paid_on:String(r.paid_on||'').slice(0,10),manual:r.present_override!==null&&r.present_override!==undefined});
+  };
+  // Salary tab ke "Slip" button se: wahi popup (Attendance + Salary dono tab), Salary tab pehle se khula.
+  const openSlipPopup=async(x)=>{
+    const mth=x.salary_month||month;
+    setAttPop('salary'); setError(''); setNotice('');
+    setAttView({employee_id:x.employee_id,name:x.employee_name,code:x.employee_code,month:mth,rows:[],loading:true,salaryChecked:true});
+    openSlip(x);
+    try { const r=await get('/hr/attendance?month='+mth+'&employee_id='+x.employee_id); setAttView(v=>v&&({...v,rows:r.attendance||[],loading:false})); }
+    catch(err){ setError(err.message); setAttView(v=>v&&({...v,loading:false})); }
+  };
+  const lateOk=async(x,ok)=>{
+    setError('');
+    try {
+      await post('/hr/attendance/late-ok',{id:x.id,ok});
+      const r=await get('/hr/attendance?month='+attView.month+'&employee_id='+attView.employee_id,{noClientCache:true});
+      setAttView(v=>v&&({...v,rows:r.attendance||[]})); setSlip(null);
+      try { const a=await get('/hr/attendance?month='+month,{noClientCache:true}); setAttendance(a.attendance||[]); } catch(_){}
+    } catch(err){ setError(err.message); }
+  };
+  const showAttSalary=async()=>{
+    setAttPop('salary'); setError(''); setNotice('');
+    if(!attView) return;
+    setSlip(null);
+    try {
+      const r=await get('/hr/salary?month='+attView.month+'&employee_id='+attView.employee_id,{noClientCache:true}); const rows=(r.salaries||r.rows||[]).filter(z=>String(z.salary_month)===String(attView.month));
+      if(rows.length) openSlip(rows[0]); else setSlip(null);
+      setAttView(v=>v&&({...v,salaryChecked:true}));
+    } catch(err){ setError(err.message); setAttView(v=>v&&({...v,salaryChecked:true})); }
   };
   const saveSlip=async(useAttendance)=>{
     setBusy(true); setError('');
@@ -285,13 +343,14 @@ export function HRAttendancePage() {
       ${R(i++,'Salary <span style="font-weight:400;text-transform:none">(Monthly)</span>',money(slip.basic_salary),Math.round(m.perDay),MONTH_DAYS)}
       ${R(i++,'Present Days',num(slipForm.present),'-',num(slipForm.present))}
       ${R(i++,'Present Extra Sundays or Nights',num(slipForm.extra_days),Math.round(m.extraAmt),num(slipForm.extra_days))}
-      ${R(i++,'Weekly Off + Holiday (Paid)',money(m.perDay*m.off),'-',m.off)}
-      ${R(i++,'Absent Days'+(m.plUsed>0?' ('+m.absentRaw+' − '+m.plUsed+' paid leave)':''),m.absent>0?'-'+money(m.perDay*m.absent):'-','-',m.absent)}
+      ${R(i++,'Weekly Off',money(m.perDay*m.wk),'-',m.wk)}
+      ${R(i++,'Holiday <span style="font-weight:400;text-transform:none">(Paid)</span>',money(m.perDay*m.hol),'-',m.hol)}
+      ${R(i++,'Absent Days',m.absent>0?'-'+money(m.perDay*m.absent):'-','-',m.absentRaw+' − '+m.plUsed+' paid leave = '+m.absent)}
       ${R(i++,'Paid Days',money(m.basicAmt),Math.round(m.perDay),m.paidDays)}
       ${R(i++,'Late Cut ('+num(slip.late_days)+' late din)',m.lateAmt>0?'-'+money(m.lateAmt):'-',Math.round(m.perDay),num(slipForm.late_cut))}
       ${R(i++,'Holiday Deducted',num(slipForm.holiday_days),Math.round(m.holAmt),num(slipForm.holiday_days))}
       ${m.allow>0?R(i++,'Allowances (HRA + Other)',money(m.allow),'-','-'):''}
-      ${m.otAmt>0?R(i++,'Overtime ('+num(slip.overtime_hours).toFixed(1)+' hr)',money(m.otAmt),'-','-'):''}
+      ${R(i++,'Overtime (OT)',m.otAmt>0?money(m.otAmt):'-',num(slip.overtime_rate)>0?num(slip.overtime_rate)+'/hr':'-',num(slip.overtime_hours)>0?num(slip.overtime_hours).toFixed(1)+' hr':'-')}
       ${R(i++,'Salary Loan Advances',money(slipForm.advance),'-','-')}
       ${R(i++,'PL Loan',money(slipForm.pl_loan),'-','-')}
       <tr class="net"><th>NET SALARY</th><td class="amt">${money(m.net)}</td><td>-</td><td class="sub"><div><span class="k">RELEASE DATE</span><span class="v">${dmy(slipForm.paid_on)||'-'}</span></div></td></tr>
@@ -518,7 +577,7 @@ export function HRAttendancePage() {
       <div className="card tableWrap"><div className="toolbar"><div className="field"><label>Salary Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div><div className="field"><label>Employee dhundhein</label><input value={salSearch} onChange={e=>setSalSearch(e.target.value)} placeholder="naam ya code"/></div><button className="btn primary" onClick={processSalary} disabled={busy}>{busy?'Processing…':'Process Salary'}</button></div>
         <p className="muted" style={{margin:'6px 0'}}>Process Salary ke baad kisi employee ki <strong>Slip</strong> kholein. Slip me Extra Sundays/Nights, Holiday, Advance aur PL Loan bhar sakte hain. Per-day = Salary ÷ {MONTH_DAYS}. Weekly off + holiday paid hain, off din par aaye to Extra me jodte hain, aur {PAID_LEAVES} paid leave absent me se adjust hoti hai.</p>
         <table className="table reportTable"><thead><tr><th>Employee</th><th>Present</th><th>Late Days</th><th>OT Hrs</th><th>Basic Earned</th><th>Allowances</th><th>Extra</th><th>Deductions</th><th>Net Salary</th><th>Paid</th><th>Baaki</th><th>Status</th><th></th></tr></thead><tbody>
-          {salaries.filter(x=>{const q=salSearch.trim().toLowerCase();return !q||String(x.employee_name||'').toLowerCase().includes(q)||String(x.employee_code||'').toLowerCase().includes(q);}).map(x=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); return <tr key={x.id}><td><a href="#" title="Attendance dekhein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();openAttendance(x);}}>{x.employee_name}</a></td><td>{x.present_days}</td><td>{x.late_days||'-'}</td><td>{x.overtime_hours}</td><td>{m.basicAmt.toFixed(2)}</td><td>{Number(x.allowances||0).toFixed(2)}</td><td>{(m.extraAmt+m.otAmt).toFixed(2)}</td><td>{(m.holAmt+m.lateAmt+num(x.advance)+num(x.pl_loan)).toFixed(2)}</td><td><strong>{m.net.toFixed(2)}</strong></td>{(()=>{ const net=m.net,paid=num(x.paid_amount),bal=Math.max(0,net-paid),inproc=num(x.in_process_amount); const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:['Unpaid','#c0392b']; const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + '); return <><td>{paid>0?money(paid):'-'}{modes&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?' · '+dmy(x.last_paid_at):''}</div>}</td><td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td><td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td></>; })()}<td><button className="btn" onClick={()=>openSlip(x)}>Slip</button></td></tr>; })}
+          {salaries.filter(x=>{const emp=employees.find(z=>String(z.id)===String(x.employee_id)); if(emp&&emp.active===false) return false; const q=salSearch.trim().toLowerCase();return !q||String(x.employee_name||'').toLowerCase().includes(q)||String(x.employee_code||'').toLowerCase().includes(q);}).map(x=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); return <tr key={x.id}><td><a href="#" title="Attendance dekhein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();openAttendance(x);}}>{x.employee_name}</a></td><td>{x.present_days}</td><td>{x.late_days||'-'}</td><td>{x.overtime_hours}</td><td>{m.basicAmt.toFixed(2)}</td><td>{Number(x.allowances||0).toFixed(2)}</td><td>{(m.extraAmt+m.otAmt).toFixed(2)}</td><td>{(m.holAmt+m.lateAmt+num(x.advance)+num(x.pl_loan)).toFixed(2)}</td><td><strong>{m.net.toFixed(2)}</strong></td>{(()=>{ const net=m.net,paid=num(x.paid_amount),bal=Math.max(0,net-paid),inproc=num(x.in_process_amount); const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:['Unpaid','#c0392b']; const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + '); return <><td>{paid>0?money(paid):'-'}{modes&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?' · '+dmy(x.last_paid_at):''}</div>}</td><td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td><td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td></>; })()}<td><button className="btn" onClick={()=>openSlipPopup(x)}>Slip</button></td></tr>; })}
           {!salaries.length&&<tr><td colSpan="13" className="muted">Is mahine ki salary abhi nahi nikli. "Process Salary" dabayein.</td></tr>}
         </tbody></table></div>
       {attView && (()=>{ const rows=attView.rows; const days=rows.reduce((a,r)=>a+(r.status==='Present'?1:r.status==='Half Day'?0.5:0),0); const halfDays=rows.filter(r=>r.status==='Half Day').length; const absDays=rows.filter(r=>r.status==='Absent').length; const lateDays=rows.filter(r=>Number(r.late_minutes)>0).length; const hrs=rows.reduce((a,r)=>a+num(r.work_hours),0); const ot=rows.reduce((a,r)=>a+num(r.overtime_hours),0);
@@ -533,46 +592,25 @@ export function HRAttendancePage() {
         rows.forEach(r=>{ const k=dateText(r.work_date); if(!shown.some(z=>z.key===k)) shown.push({row:r,key:k}); });
         shown.sort((a,b)=>a.key<b.key?-1:1);
         return <div className="modal"><div className="modalbox" style={{maxWidth:820}}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>{attView.name} · Attendance</h2><div className="muted">{attView.code} · {attView.month}</div></div><button className="btn" onClick={()=>setAttView(null)}>Close</button></div>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>{attView.name} · {attPop==='salary'?'Salary':'Attendance'}</h2><div className="muted">{attView.code} · {attView.month}</div></div><button className="btn" onClick={()=>{setAttView(null);setSlip(null);setAttPop('attendance');}}>Close</button></div>
+          <div className="tabs" style={{margin:'12px 0 4px'}}><button className={'btn'+(attPop==='attendance'?' primary':'')} onClick={()=>setAttPop('attendance')}>Attendance</button><button className={'btn'+(attPop==='salary'?' primary':'')} onClick={showAttSalary}>Salary</button></div>
+          {attPop==='salary' ? (slip ? renderSlip() : <div className="muted" style={{padding:'18px 4px'}}>{attView.salaryChecked?'Is mahine ki salary abhi process nahi hui. HR > Salary me "Process Salary" chalayein.':'Loading…'}</div>) : <>
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}
           <div className="muted" style={{margin:'10px 0'}}>Present: <strong>{days}</strong> din{halfDays>0&&<> (Half Day: <strong>{halfDays}</strong>)</>}{absDays>0&&<> · Absent (kam ghante): <strong>{absDays}</strong></>} · Late: <strong>{lateDays}</strong> din · Work: <strong>{hm(hrs)==='-'?'0 min':hm(hrs)}</strong> · OT: <strong>{hm(ot)==='-'?'0 min':hm(ot)}</strong></div>
-          <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Work Hrs</th><th>OT Hrs</th></tr></thead><tbody>
+          <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Work Hrs</th><th>OT Hrs</th><th></th></tr></thead><tbody>
             {shown.map(({row:x,key:k,absent})=>{ const di=dayInfo(k);
-              if(!x&&absent) return <tr key={k} style={{background:'rgba(192,57,43,.16)'}}><td>{dmy(k)}</td><td style={{color:'#e74c3c',fontWeight:700}}>{dow(k)}</td><td colSpan="6" style={{color:'#e74c3c',fontWeight:700}}>Absent</td></tr>;
-              if(!x) return <tr key={k} style={{background:di.bg}}><td>{dmy(k)}</td><td style={{color:di.color,fontWeight:700}}>{dow(k)}</td><td colSpan="6" style={{color:di.color,fontWeight:700}}>{di.label}</td></tr>;
+              if(!x&&absent) return <tr key={k} style={{background:'rgba(192,57,43,.16)'}}><td>{dmy(k)}</td><td style={{color:'#e74c3c',fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:'#e74c3c',fontWeight:700}}>Absent</td></tr>;
+              if(!x) return <tr key={k} style={{background:di.bg}}><td>{dmy(k)}</td><td style={{color:di.color,fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:di.color,fontWeight:700}}>{di.label}</td></tr>;
               const isAbs=x.status==='Absent'; const tint=di?{background:di.bg}:(isAbs?{background:'rgba(192,57,43,.16)'}:rowTint(x));
-              return <tr key={x.id||k} style={tint}><td>{dmy(x.work_date)}</td><td style={di?{color:di.color,fontWeight:700}:undefined}>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={isAbs&&!di?{color:'#e74c3c',fontWeight:700}:inTone(x)}>{x.status}{di&&<span style={{color:di.color,fontWeight:600}}> ({di.label})</span>}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:undefined}>{lateText(x.late_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td></tr>; })}
-            {!shown.length && <tr><td colSpan="8" className="muted">{attView.loading?'Loading…':'Is mahine ki attendance nahi mili.'}</td></tr>}
+              return <tr key={x.id||k} style={tint}><td>{dmy(x.work_date)}</td><td style={di?{color:di.color,fontWeight:700}:undefined}>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={isAbs&&!di?{color:'#e74c3c',fontWeight:700}:inTone(x)}>{x.status}{di&&<span style={{color:di.color,fontWeight:600}}> ({di.label})</span>}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:(x.late_ok?{color:'#1e8e3e',fontWeight:600}:undefined)}>{x.late_ok?'Late OK':lateText(x.late_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td><td style={{whiteSpace:'nowrap'}}>{Number(x.late_minutes)>0 && <button className="btn" title="Thoda late hai to maaf karein (late mark hat jayega)" onClick={()=>lateOk(x,true)}>OK</button>}{x.late_ok && <button className="btn" title="Late mark wapas lagayein" onClick={()=>lateOk(x,false)}>Wapas late</button>}</td></tr>; })}
+            {!shown.length && <tr><td colSpan="9" className="muted">{attView.loading?'Loading…':'Is mahine ki attendance nahi mili.'}</td></tr>}
           </tbody></table></div>
+          </>}
         </div></div>; })()}
-      {slip && (()=>{ const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)}); const cell={border:'1px solid var(--border,#999)',padding:'10px 12px',textAlign:'center'}; const th={...cell,fontWeight:700,textTransform:'uppercase',fontSize:13}; const hd={...cell,background:'#0b3361',color:'#fff',fontWeight:800,fontSize:14,letterSpacing:.5}; const lab={...cell,background:'#e3edf9',fontWeight:800,fontSize:13}; const val={...cell,fontWeight:700,fontSize:16}; const band=['#e3edf9','#ffffff']; const sin=(k,w)=><input type="number" min="0" step="any" style={{width:w||90,textAlign:'center'}} value={slipForm[k]} onChange={e=>setSlipForm({...slipForm,[k]:e.target.value,...(k==='present'?{manual:true}:{})})}/>;
-        return <div className="modal"><div className="modalbox" style={{maxWidth:720}}>
+      {slip && !attView && <div className="modal"><div className="modalbox" style={{maxWidth:720}}>
           <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>Salary Slip</h2><div className="muted">{slip.employee_code} · {slip.department||'-'} · {slip.location||'-'}</div></div><button className="btn" onClick={()=>setSlip(null)}>Close</button></div>
-          {error && <div className="error" style={{marginTop:10}}>{error}</div>}{notice && <div className="muted" style={{marginTop:10}}>{notice}</div>}
-          <table style={{borderCollapse:'collapse',width:'100%',marginTop:14,border:'2px solid #0b3361',color:'#111'}}><tbody>
-            <tr><th style={{...hd,fontSize:22,padding:'12px 8px'}} colSpan="3">CASH SALARIES</th><th style={{...hd,fontSize:18}}>EXTRA DETAILS</th></tr>
-            <tr><th style={lab}>EMPLOYEE NAME</th><td style={{...cell,background:'#fff',fontWeight:700,fontSize:17}} colSpan="2">{slip.employee_name}</td><td style={{...cell,background:'#fff',padding:0}}><div style={{display:'flex',alignItems:'stretch'}}><div style={{...lab,border:0,borderRight:'1px solid #333',flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>PAY DATE</div><div style={{flex:1,fontWeight:700,fontSize:16,padding:'10px 6px',textAlign:'center'}}>{monthEnd(slip.salary_month)}</div></div></td></tr>
-            <tr><th style={hd}>DESCRIPTION</th><th style={hd}>AMOUNT (₹)</th><th style={hd}>PER DAY (₹)</th><th style={hd}>DAYS / EXTRA</th></tr>
-            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>SALARY <span style={{fontWeight:400,textTransform:'none'}}>(Monthly)</span></th><td style={{...val,background:band[0]}}>{money(slip.basic_salary)}</td><td style={{...val,background:band[0]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[0]}}>{MONTH_DAYS}</td></tr>
-            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>PRESENT DAYS</th><td style={{...val,background:band[1]}}>{sin('present',80)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{num(slipForm.present)}</td></tr>
-            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>PRESENT EXTRA SUNDAYS OR NIGHTS</th><td style={{...val,background:band[0]}}>{sin('extra_days',80)}</td><td style={{...val,background:band[0]}}>{Math.round(m.extraAmt)}</td><td style={{...val,background:band[0]}}>{num(slipForm.extra_days)}</td></tr>
-            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>WEEKLY OFF + HOLIDAY <span style={{fontWeight:400,textTransform:'none'}}>(paid)</span></th><td style={{...val,background:band[1]}}>{money(m.perDay*m.off)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{m.off}</td></tr>
-            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>ABSENT DAYS <span style={{fontWeight:400,textTransform:'none'}}>({m.plUsed>0?m.absentRaw+' − '+m.plUsed+' paid leave':'unpaid'})</span></th><td style={{...val,background:band[0]}}>{m.absent>0?'-'+money(m.perDay*m.absent):'-'}</td><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>{m.absent}</td></tr>
-            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>PAID DAYS <span style={{fontWeight:400,textTransform:'none'}}>(salary lagne wale)</span></th><td style={{...val,background:band[1]}}>{money(m.basicAmt)}</td><td style={{...val,background:band[1]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[1]}}>{m.paidDays}</td></tr>
-            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>LATE CUT <span style={{fontWeight:400,textTransform:'none'}}>(late: {num(slip.late_days)} din · {LATE_PER_CUT} late = 1 din)</span></th><td style={{...val,background:band[0]}}>{sin('late_cut',80)}</td><td style={{...val,background:band[0]}}>{m.lateAmt>0?'-'+Math.round(m.lateAmt):'-'}</td><td style={{...val,background:band[0]}}>{num(slipForm.late_cut)}</td></tr>
-            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>HOLIDAY DEDUCTED</th><td style={{...val,background:band[1]}}>{sin('holiday_days',80)}</td><td style={{...val,background:band[1]}}>{Math.round(m.holAmt)}</td><td style={{...val,background:band[1]}}>{num(slipForm.holiday_days)}</td></tr>
-            {m.allow>0 && <tr><th style={{...lab,background:band[1],textAlign:'left'}}>ALLOWANCES (HRA + OTHER)</th><td style={{...val,background:band[1]}}>{money(m.allow)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>-</td></tr>}
-            {m.otAmt>0 && <tr><th style={{...lab,background:band[0],textAlign:'left'}}>OVERTIME ({num(slip.overtime_hours).toFixed(1)} HR)</th><td style={{...val,background:band[0]}}>{money(m.otAmt)}</td><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>-</td></tr>}
-            <tr><th style={{...lab,background:band[0],textAlign:'left'}}>SALARY LOAN ADVANCES</th><td style={{...val,background:band[0]}}>{sin('advance')}</td><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>-</td></tr>
-            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>PL LOAN</th><td style={{...val,background:band[1]}}>{sin('pl_loan')}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>-</td></tr>
-            <tr><th style={{...lab,background:'#e2f0d9',fontSize:22,padding:'16px 8px'}}>NET SALARY</th><td style={{...cell,background:'#176b1c',color:'#fff',fontWeight:800,fontSize:26}}>{money(m.net)}</td><td style={{...val,background:'#e2f0d9'}}>-</td><td style={{...cell,background:'#eef6e8',padding:0}}><div style={{display:'flex',alignItems:'stretch'}}><div style={{...lab,border:0,borderRight:'1px solid #333',background:'#e2f0d9',flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>RELEASE DATE</div><div style={{flex:1,padding:'8px 4px',display:'flex',alignItems:'center',justifyContent:'center'}}><input type="date" value={slipForm.paid_on||''} onChange={e=>setSlipForm({...slipForm,paid_on:e.target.value})}/></div></div></td></tr>
-          </tbody></table>
-          <p className="muted" style={{marginTop:8}}>Late: {slip.late_days||0} din ({lateText(slip.late_total_minutes)}). Late Cut apne aap = late ÷ {LATE_PER_CUT} (poore din), kam/zyada badal sakte hain aur Save par yaad rehta hai. Present Days badalne par wo "Manual" ho jata hai; Process Salary dobara chalane par bhi bana rehta hai.</p>
-          <div className="actions" style={{marginTop:12,display:'flex',gap:8}}>
-            <button className="btn primary" disabled={busy} onClick={()=>saveSlip(false)}>{busy?'Saving…':'Save'}</button>
-            <button className="btn" onClick={printSlip}>Print</button>
-          </div>
-        </div></div>; })()}
+          {renderSlip()}
+        </div></div>}
     </>}
   </div>;
 }
