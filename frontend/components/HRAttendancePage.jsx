@@ -1,5 +1,5 @@
 'use client';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { get, post } from '../lib/api';
 import { HRDashboard } from './HRDashboard';
 import { HRTabContext } from './hrTabContext';
@@ -166,6 +166,14 @@ export function HRAttendancePage() {
   const [salaries,setSalaries]=useState([]);
   const [timings,setTimings]=useState([]);
   const [month,setMonth]=useState(new Date().toISOString().slice(0,7));
+  // Salary tab (header ke tab se ya page ke button se, dono tareeke) pichhle mahine se khulta hai; usse bahar jaane par chalu mahina.
+  const prevTabRef=useRef(tab);
+  useEffect(()=>{
+    const prev=prevTabRef.current; prevTabRef.current=tab;
+    if(tab==='salary'&&prev!=='salary')setMonth(prevMonthIST());
+    else if(prev==='salary'&&tab!=='salary')setMonth(new Date().toISOString().slice(0,7));
+  },[tab]);
+  useEffect(()=>{ if(tab==='salary')setMonth(prevMonthIST()); },[]); // seedha Salary par khulne par bhi
   const [form,setForm]=useState(emptyEmployee);
   const [showAdd,setShowAdd]=useState(false);
   const [empSearch,setEmpSearch]=useState('');
@@ -629,7 +637,7 @@ export function HRAttendancePage() {
     {error && <div className="error" style={{marginBottom:12}}>{error}</div>}
     {notice && <div className="card" style={{marginBottom:12}}>{notice}</div>}
     {!hrCtx&&<div className="tabs" style={{marginBottom:16}}>
-      {Object.keys(tabName).map(x=><button key={x} className={'btn'+(tab===x?' primary':'')} onClick={()=>{ if(x==='salary'&&tab!=='salary')setMonth(prevMonthIST()); else if(tab==='salary'&&x!=='salary')setMonth(new Date().toISOString().slice(0,7)); setTab(x);setNotice('');}}>{tabName[x]}</button>)}
+      {Object.keys(tabName).map(x=><button key={x} className={'btn'+(tab===x?' primary':'')} onClick={()=>{setTab(x);setNotice('');}}>{tabName[x]}</button>)}
     </div>}
 
     {tab==='outlets' && <div className="card tableWrap">
