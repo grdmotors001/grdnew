@@ -16,6 +16,7 @@ const PAID_LEAVES = 1; // mahine me 1 paid leave, absent me se adjust hoti hai
 const MONTH_DAYS = 30; // per-day = salary / 30 (Excel slip jaisa)
 const num = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 const money = (v) => num(v).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});
+const slipMonthTitle = (m) => { if(!/^\d{4}-\d{2}$/.test(m||'')) return '____'; const [y,mo]=m.split('-').map(Number); return new Date(y,mo-1,1).toLocaleDateString('en-IN',{month:'long',year:'numeric'}).toUpperCase(); };
 const monthEnd = (m) => { if(!/^\d{4}-\d{2}$/.test(m||'')) return ''; const [y,mo]=m.split('-').map(Number); const d=new Date(y,mo,0).getDate(); return `${String(d).padStart(2,'0')}-${String(mo).padStart(2,'0')}-${y}`; };
 const dmy = (v) => { const t=String(v||'').slice(0,10); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t.split('-').reverse().join('-') : ''; };
 // Slip ke figures (server ke hr-salary.ts jaisa hi formula)
@@ -46,7 +47,7 @@ const istDate = (offsetDays=0) => new Date(Date.now()+19800000+offsetDays*864000
 // ---- Salary slip ko PDF banakar WhatsApp par bhejna (koi extra library nahi: slip canvas par bana kar single-page PDF me daalte hain) ----
 function drawSlipCanvas(d) {
   const S = 2, W = 900, cw = [330, 190, 170, 210], RH = 44, HH = 56;
-  const rows = d.rows, H = HH * 2 + RH * (rows.length + 3) + 4;
+  const rows = d.rows, H = HH * 2 + RH * (rows.length + 4) + 4;
   const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
   const g = c.getContext('2d'); g.scale(S, S);
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
@@ -66,6 +67,8 @@ function drawSlipCanvas(d) {
   cell(0, y, X[3], HH, DARK, 'CASH SALARIES', { color: '#fff', size: 26, weight: '800' });
   cell(X[3], y, cw[3], HH, DARK, 'EXTRA DETAILS', { color: '#fff', size: 18, weight: '800' });
   y += HH;
+  cell(0, y, W, RH, LIGHT, 'SALARY SLIP  -  SALARY FOR THE MONTH OF ' + (d.monthTitle || '____'), { size: 18, weight: '800', color: DARK });
+  y += RH;
   cell(0, y, cw[0], RH, LIGHT, 'EMPLOYEE NAME', { size: 13, weight: '800' });
   cell(X[1], y, cw[1] + cw[2], RH, '#fff', d.name, { size: 18 });
   cell(X[3], y, cw[3] / 2, RH, LIGHT, 'PAY DATE', { size: 11, weight: '800' });
@@ -426,6 +429,7 @@ export function HRAttendancePage() {
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}{notice && <div className="muted" style={{marginTop:10}}>{notice}</div>}
           <table style={{borderCollapse:'collapse',width:'100%',marginTop:14,border:'2px solid #0b3361',color:'#111'}}><tbody>
             <tr><th style={{...hd,fontSize:22,padding:'12px 8px'}} colSpan="3">CASH SALARIES</th><th style={{...hd,fontSize:18}}>EXTRA DETAILS</th></tr>
+            <tr><th colSpan="4" style={{...cell,background:'#e3edf9',color:'#0b3361',fontWeight:800,fontSize:17,letterSpacing:.5}}>SALARY SLIP — SALARY FOR THE MONTH OF {slipMonthTitle(slip.salary_month)}</th></tr>
             <tr><th style={lab}>EMPLOYEE NAME</th><td style={{...cell,background:'#fff',fontWeight:700,fontSize:17}} colSpan="2">{(()=>{ const ph=slip.photo_url||empById(slip.employee_id).photo_url; return <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:12}}>{ph?<img src={ph} alt="" style={{width:56,height:56,borderRadius:'50%',objectFit:'cover',border:'2px solid #0b3361',flexShrink:0}}/>:null}<span>{slip.employee_name}</span></div>; })()}</td><td style={{...cell,background:'#fff',padding:0}}><div style={{display:'flex',alignItems:'stretch'}}><div style={{...lab,border:0,borderRight:'1px solid #333',flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>PAY DATE</div><div style={{flex:1,fontWeight:700,fontSize:16,padding:'10px 6px',textAlign:'center'}}>{monthEnd(slip.salary_month)}</div></div></td></tr>
             <tr><th style={hd}>DESCRIPTION</th><th style={hd}>AMOUNT (₹)</th><th style={hd}>PER DAY (₹)</th><th style={hd}>DAYS / EXTRA</th></tr>
             <tr><th style={{...lab,background:band[0],textAlign:'left'}}>SALARY <span style={{fontWeight:400,textTransform:'none'}}>(Monthly)</span></th><td style={{...val,background:band[0]}}>{money(slip.basic_salary)}</td><td style={{...val,background:band[0]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[0]}}>{MONTH_DAYS}</td></tr>
@@ -547,7 +551,7 @@ export function HRAttendancePage() {
         ['Salary Loan Advances',money(slipForm.advance),'-','-'],
         ['PL Loan (if any)',money(slipForm.pl_loan),'-','-'],
       ];
-      const canvas=drawSlipCanvas({rows,name:slip.employee_name,payDate:monthEnd(slip.salary_month),net:money(m.net),releaseDate:dmy(slipForm.paid_on)||'-',issuedBy:String(issuedBy||'-'),issueDate});
+      const canvas=drawSlipCanvas({rows,name:slip.employee_name,monthTitle:slipMonthTitle(slip.salary_month),payDate:monthEnd(slip.salary_month),net:money(m.net),releaseDate:dmy(slipForm.paid_on)||'-',issuedBy:String(issuedBy||'-'),issueDate});
       const blob=await canvasToPdfBlob(canvas);
       const fname='Salary-Slip-'+String(slip.employee_name||'employee').replace(/[^A-Za-z0-9]+/g,'-')+'-'+slip.salary_month+'.pdf';
       const file=new File([blob],fname,{type:'application/pdf'});
@@ -578,6 +582,7 @@ export function HRAttendancePage() {
     </style></head><body>
       <table>
       <tr><th class="hd t" colspan="3">CASH SALARIES</th><th class="hd" style="font-size:18px">EXTRA DETAILS</th></tr>
+      <tr><th colspan="4" class="lab" style="font-size:17px;color:#0b3361;letter-spacing:.5px;padding:10px 8px">SALARY SLIP — SALARY FOR THE MONTH OF ${slipMonthTitle(slip.salary_month)}</th></tr>
       <tr><th class="lab">EMPLOYEE NAME</th><td colspan="2" style="font-size:17px">${(()=>{ const ph=String(slip.photo_url||empById(slip.employee_id).photo_url||'').replace(/"/g,'&quot;'); return '<div style="display:flex;align-items:center;justify-content:center;gap:12px">'+(ph?'<img src="'+ph+'" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid #0b3361"/>':'')+'<span>'+slip.employee_name+'</span></div>'; })()}</td><td class="sub"><div><span class="k">PAY DATE</span><span class="v">${monthEnd(slip.salary_month)}</span></div></td></tr>
       <tr><th class="hd">DESCRIPTION</th><th class="hd">AMOUNT (₹)</th><th class="hd">PER DAY (₹)</th><th class="hd">DAYS / EXTRA</th></tr>
       ${R(i++,'Salary <span style="font-weight:400;text-transform:none">(Monthly)</span>',money(slip.basic_salary),Math.round(m.perDay),MONTH_DAYS)}
