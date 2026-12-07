@@ -42,6 +42,77 @@ const slipMath = (r, f) => {
 };
 const hm = (h) => { const t=Math.round(Number(h||0)*60); if(!(t>0)) return '-'; const hh=Math.floor(t/60), mm=t%60; return hh>0 ? hh+' hrs '+mm+' min' : mm+' min'; };
 const istDate = (offsetDays=0) => new Date(Date.now()+19800000+offsetDays*86400000).toISOString().slice(0,10);
+
+// ---- Salary slip ko PDF banakar WhatsApp par bhejna (koi extra library nahi: slip canvas par bana kar single-page PDF me daalte hain) ----
+function drawSlipCanvas(d) {
+  const S = 2, W = 900, cw = [330, 190, 170, 210], RH = 44, HH = 56;
+  const rows = d.rows, H = HH * 2 + RH * (rows.length + 3) + 4;
+  const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+  const g = c.getContext('2d'); g.scale(S, S);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  const X = [0, cw[0], cw[0] + cw[1], cw[0] + cw[1] + cw[2], W];
+  const cell = (x, y, w, h, bg, txt, o = {}) => {
+    g.fillStyle = bg; g.fillRect(x, y, w, h);
+    g.strokeStyle = '#333'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    if (txt === undefined || txt === null || txt === '') return;
+    g.fillStyle = o.color || '#000'; g.font = (o.weight || '700') + ' ' + (o.size || 16) + 'px Arial, Helvetica, sans-serif';
+    g.textBaseline = 'middle'; g.textAlign = o.align || 'center';
+    let t = String(txt); const max = w - 14;
+    while (g.measureText(t).width > max && t.length > 3) t = t.slice(0, -2);
+    g.fillText(t, o.align === 'left' ? x + 10 : x + w / 2, y + h / 2 + 1);
+  };
+  const DARK = '#0b3361', LIGHT = '#e3edf9', GREEN = '#e2f0d9';
+  let y = 0;
+  cell(0, y, X[3], HH, DARK, 'CASH SALARIES', { color: '#fff', size: 26, weight: '800' });
+  cell(X[3], y, cw[3], HH, DARK, 'EXTRA DETAILS', { color: '#fff', size: 18, weight: '800' });
+  y += HH;
+  cell(0, y, cw[0], RH, LIGHT, 'EMPLOYEE NAME', { size: 13, weight: '800' });
+  cell(X[1], y, cw[1] + cw[2], RH, '#fff', d.name, { size: 18 });
+  cell(X[3], y, cw[3] / 2, RH, LIGHT, 'PAY DATE', { size: 11, weight: '800' });
+  cell(X[3] + cw[3] / 2, y, cw[3] / 2, RH, '#fff', d.payDate, { size: 14 });
+  y += RH;
+  ['DESCRIPTION', 'AMOUNT (₹)', 'PER DAY (₹)', 'DAYS / EXTRA'].forEach((t, i) => cell(X[i], y, cw[i], RH, DARK, t, { color: '#fff', size: 14, weight: '800' }));
+  y += RH;
+  rows.forEach((r, i) => {
+    const bg = i % 2 === 0 ? LIGHT : '#fff';
+    cell(X[0], y, cw[0], RH, bg, String(r[0]).toUpperCase(), { align: 'left', size: 12, weight: '800' });
+    for (let k = 1; k < 4; k++) cell(X[k], y, cw[k], RH, bg, r[k] ?? '-', { size: 15 });
+    y += RH;
+  });
+  cell(X[0], y, cw[0], RH + 4, GREEN, 'NET SALARY', { size: 22, weight: '800' });
+  cell(X[1], y, cw[1], RH + 4, '#176b1c', d.net, { color: '#fff', size: 24, weight: '800' });
+  cell(X[2], y, cw[2], RH + 4, GREEN, '-', { size: 15 });
+  cell(X[3], y, cw[3] / 2, RH + 4, GREEN, 'RELEASE DATE', { size: 11, weight: '800' });
+  cell(X[3] + cw[3] / 2, y, cw[3] / 2, RH + 4, '#fff', d.releaseDate, { size: 14 });
+  y += RH + 4;
+  cell(X[0], y, cw[0], RH, LIGHT, 'ISSUED BY', { size: 13, weight: '800' });
+  cell(X[1], y, cw[1] + cw[2], RH, '#fff', d.issuedBy, { size: 16 });
+  cell(X[3], y, cw[3] / 2, RH, LIGHT, 'ISSUE DATE', { size: 11, weight: '800' });
+  cell(X[3] + cw[3] / 2, y, cw[3] / 2, RH, '#fff', d.issueDate, { size: 14 });
+  g.strokeStyle = DARK; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, y + RH - 3);
+  return c;
+}
+async function canvasToPdfBlob(canvas) {
+  const jb = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
+  const jpg = new Uint8Array(await jb.arrayBuffer()), w = canvas.width, h = canvas.height;
+  const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
+  const push = (u) => { parts.push(u); len += u.length; }, pushS = (t) => push(enc.encode(t));
+  const PW = 595.28, PH = 841.89, M = 24; let dw = PW - 2 * M, dh = dw * h / w;
+  if (dh > PH - 2 * M) { dh = PH - 2 * M; dw = dh * w / h; }
+  const x = (PW - dw) / 2, y = PH - M - dh;
+  pushS('%PDF-1.4\n');
+  offs[1] = len; pushS('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  offs[2] = len; pushS('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  offs[3] = len; pushS('3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n');
+  offs[4] = len; pushS('4 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + w + ' /Height ' + h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n'); push(jpg); pushS('\nendstream\nendobj\n');
+  const content = 'q ' + dw.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' + x.toFixed(2) + ' ' + y.toFixed(2) + ' cm /Im0 Do Q';
+  offs[5] = len; pushS('5 0 obj\n<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream\nendobj\n');
+  const xref = len; pushS('xref\n0 6\n0000000000 65535 f \n');
+  for (let i = 1; i <= 5; i++) pushS(String(offs[i]).padStart(10, '0') + ' 00000 n \n');
+  pushS('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
 // Salary tab hamesha pichhle mahine se khulta hai (salary agle mahine banti hai); baaki tabs chalu mahine se.
 const prevMonthIST = () => { const d = new Date(Date.now() + 19800000); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };
 const lateText = (m) => { m=Number(m||0); return m>0 ? (m>=60?Math.floor(m/60)+'h ':'')+(m%60)+'m' : '-'; };
@@ -69,6 +140,7 @@ export function HRAttendancePage() {
   const [punchSearch,setPunchSearch]=useState('');
   const [punchKind,setPunchKind]=useState('all'); // all | in | out
   const [attSearch,setAttSearch]=useState('');
+  const [slipMsg,setSlipMsg]=useState('');
   const [attTab,setAttTab]=useState('present');
   const [attDept,setAttDept]=useState('');
   const [refreshing,setRefreshing]=useState(false);
@@ -357,6 +429,8 @@ export function HRAttendancePage() {
           <div className="actions" style={{marginTop:12,display:'flex',gap:8}}>
             <button className="btn primary" disabled={busy} onClick={()=>saveSlip(false)}>{busy?'Saving…':'Save'}</button>
             <button className="btn" onClick={printSlip}>Print</button>
+            <button className="btn" onClick={shareSlipWhatsApp} title="Slip ki PDF banakar WhatsApp par bhejein">📤 Share (WhatsApp)</button>
+            {slipMsg&&<span className="muted" style={{marginLeft:8}}>{slipMsg}</span>}
           </div>
     </>; };
   const openSlip=(r)=>{
@@ -434,6 +508,39 @@ export function HRAttendancePage() {
       const r=await post('/hr/salary/adjust',body);
       setSalaries(r.salaries||[]); if(r.salary) openSlip(r.salary); setNotice('Slip save ho gayi.');
     } catch(err){ setError(err.message); } finally{ setBusy(false); }
+  };
+  const shareSlipWhatsApp=async()=>{
+    setSlipMsg('');
+    try{
+      const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)});
+      const dd=new Date(), issueDate=String(dd.getDate()).padStart(2,'0')+'-'+String(dd.getMonth()+1).padStart(2,'0')+'-'+dd.getFullYear();
+      const rows=[
+        ['Salary (Monthly)',money(slip.basic_salary),Math.round(m.perDay),MONTH_DAYS],
+        ['Present Days',num(slipForm.present),'-',num(slipForm.present)],
+        ['Present Extra Sundays or Nights',num(slipForm.extra_days),Math.round(m.extraAmt),num(slipForm.extra_days)],
+        ['Weekly Off','-','-',m.wk],
+        ['Holiday (Paid)','-','-',m.hol],
+        ['Absent Days',m.absent>0?'-'+money(m.perDay*m.absent):'-','-',m.absentRaw+' - '+m.plUsed+' paid leave = '+m.absent],
+        ['Paid Days',money(m.basicAmt),Math.round(m.perDay),m.paidDays],
+        ['Late Cut ('+num(slip.late_days)+' late din)',m.lateAmt>0?'-'+money(m.lateAmt):'-',Math.round(m.perDay),m.plLate>0?(m.lateCut+' - '+m.plLate+' paid leave = '+m.lateNet):m.lateCut],
+        ['Holiday Deducted',num(slipForm.holiday_days),Math.round(m.holAmt),num(slipForm.holiday_days)],
+        ...(m.allow>0?[['Allowances (HRA + Other)',money(m.allow),'-','-']]:[]),
+        ['Overtime (OT)',m.otAmt>0?money(m.otAmt):'-',(m.otHrs>0&&num(slip.overtime_rate)>0)?num(slip.overtime_rate)+'/hr':'-',m.otHrs>0?m.otHrs.toFixed(1)+' hr':'-'],
+        ['Salary Loan Advances',money(slipForm.advance),'-','-'],
+        ['PL Loan (if any)',money(slipForm.pl_loan),'-','-'],
+      ];
+      const canvas=drawSlipCanvas({rows,name:slip.employee_name,payDate:monthEnd(slip.salary_month),net:money(m.net),releaseDate:dmy(slipForm.paid_on)||'-',issuedBy:String(issuedBy||'-'),issueDate});
+      const blob=await canvasToPdfBlob(canvas);
+      const fname='Salary-Slip-'+String(slip.employee_name||'employee').replace(/[^A-Za-z0-9]+/g,'-')+'-'+slip.salary_month+'.pdf';
+      const file=new File([blob],fname,{type:'application/pdf'});
+      const text='Namaste '+slip.employee_name+', '+slip.salary_month+' ki salary slip. Net salary: '+money(m.net);
+      if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file],title:'Salary Slip',text}); return; }
+      // Computer par seedha file attach nahi ho sakti: PDF download hogi aur employee ki WhatsApp chat khulegi, wahan Attach se bhej dein.
+      const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download=fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),10000);
+      const mob=String(empById(slip.employee_id).mobile||'').replace(/\D/g,'').slice(-10);
+      window.open('https://wa.me/'+(mob?'91'+mob:'')+'?text='+encodeURIComponent(text),'_blank');
+      setSlipMsg('PDF download ho gayi. WhatsApp chat me Attach (📎) se ye PDF bhej dein.');
+    }catch(e){ if(e&&e.name==='AbortError')return; setSlipMsg('WhatsApp share nahi ho saka: '+(e.message||e)); }
   };
   const printSlip=()=>{
     const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)}); const w=window.open('','_blank','width=760,height=720'); if(!w) return;
