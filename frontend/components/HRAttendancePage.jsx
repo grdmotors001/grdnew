@@ -197,6 +197,7 @@ export function HRAttendancePage() {
   const [createMissing,setCreateMissing]=useState(true);
   // salary slip
   const [salSearch,setSalSearch]=useState('');
+  const [salStatus,setSalStatus]=useState(''); // '' = sab, warna Unpaid / Issued / Paid
   const [slip,setSlip]=useState(null);
   const [issuedBy,setIssuedBy]=useState('');
   useEffect(()=>{ let alive=true; get('/auth/me').then(d=>{ const u=(d&&d.user)||d||{}; const n=String(u.full_name||u.name||u.salesman_name||u.username||'').trim(); if(alive) setIssuedBy(n); }).catch(()=>{}); return ()=>{alive=false;}; },[]);
@@ -298,7 +299,10 @@ export function HRAttendancePage() {
   };
   const isBlank=(v)=>!String(v==null?'':v).trim();
   // Salary tab: jo rows screen par dikhti hain wahi export hoti hain
-  const salShown=()=>salaries.filter(x=>{const emp=employees.find(z=>String(z.id)===String(x.employee_id)); if(emp&&emp.active===false) return false; const q=salSearch.trim().toLowerCase();return !q||String(x.employee_name||'').toLowerCase().includes(q)||String(x.employee_code||'').toLowerCase().includes(q);});
+  const salBase=()=>salaries.filter(x=>{const emp=employees.find(z=>String(z.id)===String(x.employee_id)); if(emp&&emp.active===false) return false; const q=salSearch.trim().toLowerCase();return !q||String(x.employee_name||'').toLowerCase().includes(q)||String(x.employee_code||'').toLowerCase().includes(q);});
+  // Salary ka status (table ke Status column jaisa): Paid / Partial / Voucher bana / Issued (release date) / Unpaid
+  const salStatusOf=(x)=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); const paid=num(x.paid_amount),bal=Math.max(0,m.net-paid),inproc=num(x.in_process_amount); return paid>0&&bal<=0.5?'Paid':paid>0?'Partial':inproc>0?'Voucher bana':String(x.paid_on||'').slice(0,10)?'Issued':'Unpaid'; };
+  const salShown=()=>salBase().filter(x=>!salStatus||salStatusOf(x)===salStatus);
   const exportSalary=async()=>{
     setError('');
     try {
@@ -813,9 +817,16 @@ export function HRAttendancePage() {
     {tab==='salary' && <>
       <div className="card tableWrap"><div className="toolbar"><div className="field"><label>Salary Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div><div className="field"><label>Employee dhundhein</label><input value={salSearch} onChange={e=>setSalSearch(e.target.value)} placeholder="naam ya code"/></div><button className="btn primary" onClick={processSalary} disabled={busy}>{busy?'Processing…':'Process Salary'}</button><button className="btn" style={{alignSelf:'flex-end'}} onClick={exportSalary} disabled={!salaries.length} title="Screen par dikh rahi salary Excel me download karein">Export Excel</button></div>
         <p className="muted" style={{margin:'6px 0'}}>Process Salary ke baad kisi employee ki <strong>Slip</strong> kholein. Slip me Extra Sundays/Nights, Holiday, Advance aur PL Loan bhar sakte hain. Per-day = Salary ÷ {MONTH_DAYS}. Weekly off + holiday paid hain, off din par aaye to Extra me jodte hain, aur {PAID_LEAVES} paid leave absent me se adjust hoti hai.</p>
+        {(()=>{ const base=salBase(); const cnt=(k)=>base.filter(x=>salStatusOf(x)===k).length; return <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'8px 0 6px'}}>
+          <button className={'btn'+(salStatus===''?' primary':'')} onClick={()=>setSalStatus('')}>Sab ({base.length})</button>
+          <button className={'btn'+(salStatus==='Unpaid'?' primary':'')} onClick={()=>setSalStatus('Unpaid')}>Unpaid ({cnt('Unpaid')})</button>
+          <button className={'btn'+(salStatus==='Issued'?' primary':'')} onClick={()=>setSalStatus('Issued')}>Issued ({cnt('Issued')})</button>
+          <button className={'btn'+(salStatus==='Paid'?' primary':'')} onClick={()=>setSalStatus('Paid')}>Paid ({cnt('Paid')})</button>
+        </div>; })()}
         <table className="table reportTable"><thead><tr><th>Employee</th><th>Present</th><th>Late Days</th><th>OT Hrs</th><th>Basic Earned</th><th>Allowances</th><th>Extra</th><th>Deductions</th><th>Net Salary</th><th>Paid</th><th>Baaki</th><th>Release Date</th><th>Status</th><th></th></tr></thead><tbody>
           {salShown().map(x=>{ const c=salCtx(x.employee_id,x.salary_month||month); const m=slipMath(x,{present:x.present_days,extra_days:extraOf(x,c),holiday_days:x.holiday_days,late_cut:lateCutOf(x),advance:x.advance,pl_loan:x.pl_loan,...c}); return <tr key={x.id}><td><a href="#" title="Attendance dekhein" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();openAttendance(x);}}>{x.employee_name}</a></td><td>{x.present_days}</td><td>{x.late_days||'-'}</td><td>{x.overtime_hours}</td><td>{m.basicAmt.toFixed(2)}</td><td>{Number(x.allowances||0).toFixed(2)}</td><td>{(m.extraAmt+m.otAmt).toFixed(2)}</td><td>{(m.holAmt+m.lateAmt+num(x.advance)+num(x.pl_loan)).toFixed(2)}</td><td><strong>{m.net.toFixed(2)}</strong></td>{(()=>{ const net=m.net,paid=num(x.paid_amount),bal=Math.max(0,net-paid),inproc=num(x.in_process_amount); const st=paid>0&&bal<=0.5?['Paid','#1e8e3e']:paid>0?['Partial','#d17b08']:inproc>0?['Voucher bana','#3f7edb']:(String(x.paid_on||'').slice(0,10)?['Issued','#6f42c1']:['Unpaid','#c0392b']); const modes=String(x.paid_modes||'').split(', ').filter(Boolean).map(mm=>mm==='cash'?'Cash':mm==='upi'?'UPI':mm==='cheque'?'Cheque':'Bank').join(' + '); return <><td>{paid>0?money(paid):'-'}{modes&&<div className="muted" style={{fontSize:11}}>{modes}{x.last_paid_at?' · '+dmy(x.last_paid_at):''}</div>}</td><td style={bal>0.5?{color:'#c0392b',fontWeight:600}:undefined}>{bal>0.5?money(bal):'-'}</td><td>{dmy(x.paid_on)||'-'}</td><td><span style={{color:st[1],fontWeight:700}}>{st[0]}</span></td></>; })()}<td><button className="btn" onClick={()=>openSlipPopup(x)}>Slip</button></td></tr>; })}
           {!salaries.length&&<tr><td colSpan="14" className="muted">Is mahine ki salary abhi nahi nikli. "Process Salary" dabayein.</td></tr>}
+          {!!salaries.length&&!salShown().length&&<tr><td colSpan="14" className="muted">{salStatus?salStatus+' status me koi employee nahi.':'Koi employee nahi mila.'}</td></tr>}
         </tbody></table></div>
       {slip && !attView && <div className="modal"><div className="modalbox" style={{maxWidth:720}}>
           <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2 style={{margin:0}}>Salary Slip</h2><div className="muted">{slip.employee_code} · {slip.department||'-'} · {slip.location||'-'}</div></div><button className="btn" onClick={()=>setSlip(null)}>Close</button></div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { get, setToken, getToken, getPortalKind, setPortalKind } from '../lib/api';
 import { Shell } from '../components/Shell';
+import { AppLoading } from '../components/AppLoading';
 import { GRDLogin } from '../components/GRDLogin';
 import { Dashboard } from '../components/Dashboard';
 import { SimpleMasterPage } from '../components/SimpleMasterPage';
@@ -261,11 +262,11 @@ export default function App() {
     }).finally(() => setCheckedAuth(true));
   }, []);
 
-  if (!checkedAuth) return <div className="appLoadingScreen"><div className="appLoadingCard"><div className="appLoadingMark">G</div><b>G.R.D. MOTORS</b><span>Restoring your session…</span></div></div>;
+  if (!checkedAuth) return <AppLoading />;
   if (!user) return <GRDLogin onLogin={setUser} />;
   if (user.is_dealer) return <DealerPortal dealer={user} onLogout={() => { setPortalKind(null); setToken(null); try { window.localStorage.removeItem('grd_dealer_profile'); } catch {} setUser(null); }} />;
 
-  if (employeeMode === null) return <div className="appLoadingScreen"><div className="appLoadingCard"><div className="appLoadingMark">G</div><b>G.R.D. MOTORS</b><span>Loading…</span></div></div>;
+  if (employeeMode === null) return <AppLoading />;
 
   return (
     <Shell active={active} setActive={navigate} user={user} employeeMode={employeeMode} onLogout={() => { setToken(null); setUser(null); }}>
