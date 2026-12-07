@@ -623,6 +623,10 @@ async function signedSelfieUrl(path:string){
   return u.startsWith("http")?u:sbBase()+"/storage/v1"+(u.startsWith("/")?u:"/"+u);
 }
 // Late minutes (IST) department timing se nikalta hai. month = 'YYYY-MM' ya '' (sab).
+// Jaldi jana (early out): duty end = start_time + office_hours. HR_EARLY_MIN minute ya usse zyada pehle punch out ho to minute dikhte hain.
+// Office Hours jis department me set nahi, wahan 0 (kuch nahi dikhta). Single punch / Absent din par bhi 0.
+const HR_EARLY_MIN=10;
+const hrEarlySql=(a:string)=>"CASE WHEN "+a+".first_in IS NOT NULL AND "+a+".last_out IS NOT NULL AND NOT COALESCE("+a+".single_punch,false) AND "+a+".status IN ('Present','Half Day') THEN COALESCE((SELECT CASE WHEN z.m>="+HR_EARLY_MIN+" THEN z.m ELSE 0 END FROM (SELECT FLOOR(EXTRACT(EPOCH FROM ((t.start_time::time+((t.office_hours*60)::int::text||' minutes')::interval)-("+a+".last_out AT TIME ZONE 'Asia/Kolkata')::time))/60)::int AS m FROM hr_employee e2 JOIN hr_department_timing t ON lower(trim(t.department))=lower(trim(e2.department)) AND t.office_hours>0 WHERE e2.id="+a+".employee_id) z),0) ELSE 0 END AS early_minutes";
 async function hrRecalcLate(month:string){
   // Din ka status punch ke ghanton (last out - first in) se: half_day_min se kam = Absent, full_day_min se kam = Half Day, baaki Present.
   // Dono 0 ho to rule band (sab Present). Single punch wali row ko nahi chhedta.
@@ -1113,7 +1117,7 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
       if(!emp)return Response.json({linked:false,employee:null,attendance:[]});
       let month=String(new URL(req.url).searchParams.get("month")||"").trim();
       if(!/^\d{4}-\d{2}$/.test(month))month=new Date().toISOString().slice(0,7);
-      const r=await pool.query("SELECT work_date,first_in,last_out,status,work_hours,overtime_hours,late_minutes,single_punch,punch_count FROM hr_attendance WHERE employee_id=$1 AND to_char(work_date,'YYYY-MM')=$2 ORDER BY work_date ASC",[emp.id,month]);
+      const r=await pool.query("SELECT a.work_date,a.first_in,a.last_out,a.status,a.work_hours,a.overtime_hours,a.late_minutes,a.single_punch,a.punch_count,"+hrEarlySql("a")+" FROM hr_attendance a WHERE a.employee_id=$1 AND to_char(a.work_date,'YYYY-MM')=$2 ORDER BY a.work_date ASC",[emp.id,month]);
       // Weekly off + holidays (is employee ke department/location ke), taaki sab din (holiday/Sunday/absent) dikha sakein.
       const wo=await pool.query("SELECT department,days FROM hr_weekly_off ORDER BY department");
       const hol=await pool.query("SELECT to_char(holiday_date,'YYYY-MM-DD') AS holiday_date,name,location FROM hr_holiday WHERE to_char(holiday_date,'YYYY-MM')=$1 ORDER BY holiday_date",[month]);
@@ -1148,7 +1152,7 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
           WHERE NOT (EXTRACT(DOW FROM d)::int::text = ANY(string_to_array($3,','))) AND d::date>=COALESCE((SELECT joining_date FROM hr_employee WHERE id=$1),'1900-01-01'::date)
             AND NOT EXISTS (SELECT 1 FROM hr_holiday h WHERE h.holiday_date=d::date AND (COALESCE(btrim(h.location),'')='' OR lower(btrim(h.location))=lower(btrim($4))))
             AND NOT EXISTS (SELECT 1 FROM hr_attendance x WHERE x.employee_id=$1 AND x.work_date=d::date)`,[emp.id,today,offDays,String(emp.location||"")])).rows[0];
-      const recent=(await pool.query("SELECT work_date,first_in,last_out,status,late_minutes,single_punch,punch_count FROM hr_attendance WHERE employee_id=$1 AND to_char(work_date,'YYYY-MM')=$2 ORDER BY work_date DESC LIMIT 31",[emp.id,month])).rows;
+      const recent=(await pool.query("SELECT a.work_date,a.first_in,a.last_out,a.status,a.late_minutes,a.single_punch,a.punch_count,"+hrEarlySql("a")+" FROM hr_attendance a WHERE a.employee_id=$1 AND to_char(a.work_date,'YYYY-MM')=$2 ORDER BY a.work_date DESC LIMIT 31",[emp.id,month])).rows;
       const labels:any={full_name:"Poora naam",mobile:"Mobile",email:"Email",date_of_birth:"Janm tithi",address:"Pata"};
       const profile_missing=Object.keys(labels).filter(k=>ucols.has(k)&&!String(u[k]??"").trim()).map(k=>labels[k]);
       return Response.json({linked:true,employee_mode,employee:{name:emp.name,location:emp.location,department:emp.department},outlet:outlet?{name:outlet.name,has_location:outlet.latitude!==null&&outlet.longitude!==null}:null,today:row,month,stats:{present:Number(st.present),late:Number(st.late),half_day:Number(st.half_day),absent:Number(st.absent_marked)+Number(miss.n)},recent,profile_missing});
@@ -1208,7 +1212,7 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
         const empId=idOf(new URL(req.url).searchParams.get("employee_id"));
         // active_only=1 -> disabled employees ki rows nahi aati (dashboard me absent na dikhe); warna sab rows + employee_active flag.
         const activeOnly=new URL(req.url).searchParams.get("active_only")==="1";
-        const r=await pool.query("SELECT a.*,e.employee_code,e.name AS employee_name,e.active AS employee_active FROM hr_attendance a JOIN hr_employee e ON e.id=a.employee_id WHERE ($1='' OR to_char(a.work_date,'YYYY-MM')=$1) AND ($2::bigint IS NULL OR a.employee_id=$2::bigint) AND ($3::boolean=false OR e.active=true) ORDER BY a.work_date "+(empId?"ASC":"DESC")+",a.id DESC",[month,empId,activeOnly]);
+        const r=await pool.query("SELECT a.*,"+hrEarlySql("a")+",e.employee_code,e.name AS employee_name,e.active AS employee_active FROM hr_attendance a JOIN hr_employee e ON e.id=a.employee_id WHERE ($1='' OR to_char(a.work_date,'YYYY-MM')=$1) AND ($2::bigint IS NULL OR a.employee_id=$2::bigint) AND ($3::boolean=false OR e.active=true) ORDER BY a.work_date "+(empId?"ASC":"DESC")+",a.id DESC",[month,empId,activeOnly]);
         return Response.json({attendance:r.rows,rows:r.rows});
       }
       if(p==="hr/off-settings"){

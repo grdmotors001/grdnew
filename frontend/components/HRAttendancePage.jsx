@@ -42,6 +42,8 @@ const slipMath = (r, f) => {
 };
 const hm = (h) => { const t=Math.round(Number(h||0)*60); if(!(t>0)) return '-'; const hh=Math.floor(t/60), mm=t%60; return hh>0 ? hh+' hrs '+mm+' min' : mm+' min'; };
 const istDate = (offsetDays=0) => new Date(Date.now()+19800000+offsetDays*86400000).toISOString().slice(0,10);
+// Salary tab hamesha pichhle mahine se khulta hai (salary agle mahine banti hai); baaki tabs chalu mahine se.
+const prevMonthIST = () => { const d = new Date(Date.now() + 19800000); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };
 const lateText = (m) => { m=Number(m||0); return m>0 ? (m>=60?Math.floor(m/60)+'h ':'')+(m%60)+'m' : '-'; };
 
 const inTone=(x)=>(!x.first_in||x.status==='Absent')?undefined:(Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:700}:{color:'#1e8e3e',fontWeight:700});
@@ -520,7 +522,7 @@ export function HRAttendancePage() {
     {error && <div className="error" style={{marginBottom:12}}>{error}</div>}
     {notice && <div className="card" style={{marginBottom:12}}>{notice}</div>}
     {!hrCtx&&<div className="tabs" style={{marginBottom:16}}>
-      {Object.keys(tabName).map(x=><button key={x} className={'btn'+(tab===x?' primary':'')} onClick={()=>{setTab(x);setNotice('');}}>{tabName[x]}</button>)}
+      {Object.keys(tabName).map(x=><button key={x} className={'btn'+(tab===x?' primary':'')} onClick={()=>{ if(x==='salary'&&tab!=='salary')setMonth(prevMonthIST()); else if(tab==='salary'&&x!=='salary')setMonth(new Date().toISOString().slice(0,7)); setTab(x);setNotice('');}}>{tabName[x]}</button>)}
     </div>}
 
     {tab==='outlets' && <div className="card tableWrap">
@@ -657,9 +659,9 @@ export function HRAttendancePage() {
         </div>
         <div className="muted" style={{marginBottom:8}}>Naam par click karne se wo employee Disable ho jata hai (phir dashboard me absent nahi dikhega). Dobara Enable Employees tab se.</div>
         {attTab==='present'
-        ? <table className="table reportTable"><thead><tr><th>Date</th><th>Employee</th>{!attHideDL&&<><th>Department</th><th>Location</th></>}<th>First In</th><th>Last Out</th><th>Status</th><th>Late</th><th>Hours</th><th>OT</th></tr></thead><tbody>
-          {presentShown.map(x=>{ const ee=empById(x.employee_id); return <tr key={x.id} style={rowTint(x)}><td>{dmy(x.work_date)}</td><td><div style={{display:'flex',alignItems:'center',gap:8}}>{avatar(ee.photo_url,x.employee_name)}<a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(x.employee_id,x.employee_name);}}>{x.employee_name}</a></div></td>{!attHideDL&&<><td>{ee.department||'-'}</td><td>{ee.location||'-'}</td></>}<td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={inTone(x)}>{x.status}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:undefined}>{lateText(x.late_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td></tr>; })}
-          {!presentShown.length&&<tr><td colSpan={attHideDL?8:10} className="muted">No attendance records.</td></tr>}
+        ? <table className="table reportTable"><thead><tr><th>Date</th><th>Employee</th>{!attHideDL&&<><th>Department</th><th>Location</th></>}<th>First In</th><th>Last Out</th><th>Status</th><th>Late</th><th>Early Out</th><th>Hours</th><th>OT</th></tr></thead><tbody>
+          {presentShown.map(x=>{ const ee=empById(x.employee_id); return <tr key={x.id} style={rowTint(x)}><td>{dmy(x.work_date)}</td><td><div style={{display:'flex',alignItems:'center',gap:8}}>{avatar(ee.photo_url,x.employee_name)}<a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(x.employee_id,x.employee_name);}}>{x.employee_name}</a></div></td>{!attHideDL&&<><td>{ee.department||'-'}</td><td>{ee.location||'-'}</td></>}<td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={inTone(x)}>{x.status}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:undefined}>{lateText(x.late_minutes)}</td><td style={Number(x.early_minutes)>0?{color:'#b7791f',fontWeight:600}:undefined}>{lateText(x.early_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td></tr>; })}
+          {!presentShown.length&&<tr><td colSpan={attHideDL?9:11} className="muted">No attendance records.</td></tr>}
         </tbody></table>
         : <table className="table reportTable"><thead><tr><th>Date</th><th>Code</th><th>Employee</th>{!attHideDL&&<><th>Department</th><th>Location</th></>}<th>Status</th></tr></thead><tbody>
           {absentShown.map(e=><tr key={e.id} style={{background:'rgba(192,57,43,.10)'}}><td>{dmy(attDay)}</td><td>{e.employee_code}</td><td><div style={{display:'flex',alignItems:'center',gap:8}}>{avatar(e.photo_url,e.name)}<a href="#" title="Click: Disable employee" style={{fontWeight:600,textDecoration:'underline'}} onClick={ev=>{ev.preventDefault();attNameClick(e.id,e.name);}}>{e.name}</a></div></td>{!attHideDL&&<><td>{e.department||'-'}</td><td>{e.location||'-'}</td></>}<td style={{color:'#c0392b',fontWeight:700}}>Absent</td></tr>)}
@@ -721,7 +723,7 @@ export function HRAttendancePage() {
             if(!x) return `<tr style="background:${di.bg}"><td>${dmy(k)}</td><td>${dow(k)}</td><td colspan="6"><b>${esc(di.label)}</b></td></tr>`;
             const isAbs=x.status==='Absent'; const [pin,pout]=pc(x);
             const cls=di?'':(isAbs?'ab':(Number(x.late_minutes)>0?'lt':'ok'));
-            return `<tr class="${cls}"${di?` style="background:${di.bg}"`:''}><td>${dmy(x.work_date)}</td><td>${dow(x.work_date)}</td><td>${esc(pin)}</td><td>${esc(pout)}</td><td>${esc(x.status)}${di?' ('+esc(di.label)+')':''}</td><td>${x.late_ok?'Late OK':lateText(x.late_minutes)}</td><td>${hm(x.work_hours)}</td><td>${hm(x.overtime_hours)}</td></tr>`; }).join('');
+            return `<tr class="${cls}"${di?` style="background:${di.bg}"`:''}><td>${dmy(x.work_date)}</td><td>${dow(x.work_date)}</td><td>${esc(pin)}</td><td>${esc(pout)}</td><td>${esc(x.status)}${di?' ('+esc(di.label)+')':''}</td><td>${x.late_ok?'Late OK':lateText(x.late_minutes)}</td><td>${lateText(x.early_minutes)}</td><td>${hm(x.work_hours)}</td><td>${hm(x.overtime_hours)}</td></tr>`; }).join('');
           const title='Attendance_'+String(attView.name||'').replace(/[^A-Za-z0-9]+/g,'_')+'_'+attView.month;
           w.document.write(`<html><head><title>${esc(title)}</title><style>
             @page{margin:10mm} body{font-family:Arial,Helvetica,sans-serif;padding:10px;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -732,7 +734,7 @@ export function HRAttendancePage() {
           </style></head><body>
             <h2>${esc(attView.name)} · Attendance</h2><div class="m">${esc(attView.code)} · ${esc(attView.month)}</div>
             <div class="s">Present: <b>${days}</b> din${halfDays>0?' (Half Day: <b>'+halfDays+'</b>)':''}${absDays>0?' · Absent (kam ghante): <b>'+absDays+'</b>':''} · Late: <b>${lateDays}</b> din · Work: <b>${hm(hrs)==='-'?'0 min':hm(hrs)}</b> · OT: <b>${hm(ot)==='-'?'0 min':hm(ot)}</b></div>
-            <table><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Work Hrs</th><th>OT Hrs</th></tr></thead><tbody>${body}</tbody></table>
+            <table><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Early Out</th><th>Work Hrs</th><th>OT Hrs</th></tr></thead><tbody>${body}</tbody></table>
             <script>window.onload=()=>window.print()</script></body></html>`);
           w.document.close();
         };
@@ -742,12 +744,12 @@ export function HRAttendancePage() {
           {attPop==='ledger' ? renderLedger() : attPop==='salary' ? (slip ? renderSlip() : <div className="muted" style={{padding:'18px 4px'}}>{attView.salaryChecked?'Is mahine ki salary abhi process nahi hui. HR > Salary me "Process Salary" chalayein.':'Loading…'}</div>) : <>
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}
           <div className="muted" style={{margin:'10px 0'}}>Present: <strong>{days}</strong> din{halfDays>0&&<> (Half Day: <strong>{halfDays}</strong>)</>}{absDays>0&&<> · Absent (kam ghante): <strong>{absDays}</strong></>} · Late: <strong>{lateDays}</strong> din · Work: <strong>{hm(hrs)==='-'?'0 min':hm(hrs)}</strong> · OT: <strong>{hm(ot)==='-'?'0 min':hm(ot)}</strong></div>
-          <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Work Hrs</th><th>OT Hrs</th><th></th></tr></thead><tbody>
+          <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Early Out</th><th>Work Hrs</th><th>OT Hrs</th><th></th></tr></thead><tbody>
             {shown.map(({row:x,key:k,absent})=>{ const di=dayInfo(k);
               if(!x&&absent) return <tr key={k} style={{background:'rgba(192,57,43,.16)'}}><td>{dmy(k)}</td><td style={{color:'#e74c3c',fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:'#e74c3c',fontWeight:700}}>Absent</td></tr>;
               if(!x) return <tr key={k} style={{background:di.bg}}><td>{dmy(k)}</td><td style={{color:di.color,fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:di.color,fontWeight:700}}>{di.label}</td></tr>;
               const isAbs=x.status==='Absent'; const tint=di?{background:di.bg}:(isAbs?{background:'rgba(192,57,43,.16)'}:rowTint(x));
-              return <tr key={x.id||k} style={tint}><td>{dmy(x.work_date)}</td><td style={di?{color:di.color,fontWeight:700}:undefined}>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={isAbs&&!di?{color:'#e74c3c',fontWeight:700}:inTone(x)}>{x.status}{di&&<span style={{color:di.color,fontWeight:600}}> ({di.label})</span>}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:(x.late_ok?{color:'#1e8e3e',fontWeight:600}:undefined)}>{x.late_ok?'Late OK':lateText(x.late_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td><td style={{whiteSpace:'nowrap',position:'sticky',right:0,background:'var(--card,#fff)',boxShadow:'-6px 0 6px -6px rgba(0,0,0,.18)'}}>{Number(x.late_minutes)>0 && <button className="btn" title="Thoda late hai to maaf karein (late mark hat jayega)" onClick={()=>lateOk(x,true)}>OK</button>}{x.late_ok && <button className="btn" title="Late mark wapas lagayein" onClick={()=>lateOk(x,false)}>Wapas late</button>}</td></tr>; })}
+              return <tr key={x.id||k} style={tint}><td>{dmy(x.work_date)}</td><td style={di?{color:di.color,fontWeight:700}:undefined}>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={isAbs&&!di?{color:'#e74c3c',fontWeight:700}:inTone(x)}>{x.status}{di&&<span style={{color:di.color,fontWeight:600}}> ({di.label})</span>}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:(x.late_ok?{color:'#1e8e3e',fontWeight:600}:undefined)}>{x.late_ok?'Late OK':lateText(x.late_minutes)}</td><td style={Number(x.early_minutes)>0?{color:'#b7791f',fontWeight:600}:undefined}>{lateText(x.early_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td><td style={{whiteSpace:'nowrap',position:'sticky',right:0,background:'var(--card,#fff)',boxShadow:'-6px 0 6px -6px rgba(0,0,0,.18)'}}>{Number(x.late_minutes)>0 && <button className="btn" title="Thoda late hai to maaf karein (late mark hat jayega)" onClick={()=>lateOk(x,true)}>OK</button>}{x.late_ok && <button className="btn" title="Late mark wapas lagayein" onClick={()=>lateOk(x,false)}>Wapas late</button>}</td></tr>; })}
             {!shown.length && <tr><td colSpan="9" className="muted">{attView.loading?'Loading…':'Is mahine ki attendance nahi mili.'}</td></tr>}
           </tbody></table></div>
           </>}

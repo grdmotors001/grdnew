@@ -54,7 +54,7 @@ export function EmployeeHome({ setActive, user }) {
     <div className="card tableWrap">
       <div style={{ fontWeight: 700, marginBottom: 6 }}>Meri Attendance</div>
       <table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>In</th><th>Out</th><th>Status</th></tr></thead><tbody>
-        {(d.recent || []).map((r) => <tr key={String(r.work_date)} style={rowTint(r)}><td>{String(r.work_date).slice(0, 10)}</td><td>{dayName(r.work_date)}</td><td style={inTone(r)}>{timeIST(r.first_in)}</td><td>{r.single_punch ? '1 punch' : timeIST(r.last_out)}</td><td style={inTone(r)}>{r.status}{r.late_minutes > 0 ? ' • Late ' + r.late_minutes + 'm' : ''}</td></tr>)}
+        {(d.recent || []).map((r) => <tr key={String(r.work_date)} style={rowTint(r)}><td>{String(r.work_date).slice(0, 10)}</td><td>{dayName(r.work_date)}</td><td style={inTone(r)}>{timeIST(r.first_in)}</td><td>{r.single_punch ? '1 punch' : timeIST(r.last_out)}</td><td style={inTone(r)}>{r.status}{r.late_minutes > 0 ? ' • Late ' + r.late_minutes + 'm' : ''}{r.early_minutes > 0 ? ' • Jaldi gaye ' + r.early_minutes + 'm' : ''}</td></tr>)}
         {!(d.recent || []).length && <tr><td colSpan="5" className="muted">Is mahine abhi koi attendance nahi.</td></tr>}
       </tbody></table>
     </div>
