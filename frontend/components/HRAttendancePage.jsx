@@ -4,7 +4,7 @@ import { get, post } from '../lib/api';
 import { HRDashboard } from './HRDashboard';
 import { HRTabContext } from './hrTabContext';
 import { HROffHoliday } from './HROffHoliday';
-import { offInfo } from '../lib/offDays';
+import { offInfo, lostWeeklyOffs } from '../lib/offDays';
 import { punchCells, SINGLE_PUNCH_OUT_FROM_HOUR } from '../lib/punchView';
 
 const emptyEmployee = { employee_code:'', name:'', department:'', designation:'', location:'', mobile:'', photo_url:'', joining_date:'', machine_user_id:'', basic_salary:'', hra:'', other_allowance:'', overtime_rate:'' };
@@ -38,7 +38,7 @@ const slipMath = (r, f) => {
   const paidDays = Math.max(0, MONTH_DAYS-preJoin-absent);
   const basicAmt = perDay*paidDays;
   const net = basicAmt + allow + otAmt + extraAmt - holAmt - lateAmt - num(f.advance) - num(f.pl_loan);
-  return { perDay, extraAmt, holAmt, lateAmt, lateCut, plLate, lateNet, otHrs, allow, otAmt, net, absent, absentRaw, plUsed, off, wk: num(f.wk), hol: num(f.hol), working, offWorked, paidDays, basicAmt };
+  return { perDay, extraAmt, holAmt, lateAmt, lateCut, plLate, lateNet, otHrs, allow, otAmt, net, absent, absentRaw, plUsed, off, wk: num(f.wk), wkLost: num(f.wkLost), hol: num(f.hol), working, offWorked, paidDays, basicAmt };
 };
 const hm = (h) => { const t=Math.round(Number(h||0)*60); if(!(t>0)) return '-'; const hh=Math.floor(t/60), mm=t%60; return hh>0 ? hh+' hrs '+mm+' min' : mm+' min'; };
 const istDate = (offsetDays=0) => new Date(Date.now()+19800000+offsetDays*86400000).toISOString().slice(0,10);
@@ -152,11 +152,13 @@ export function HRAttendancePage() {
   const [profileView,setProfileView]=useState(null);
   const [offSet,setOffSet]=useState({weekly_off:[],holidays:[]});
   // Slip ke liye: is mahine ke off din (Sunday/weekly off/holiday), off din par aaye din, joining se pehle ke din
-  const salCtx=(empId,month,attList)=>{ const e=employees.find(z=>String(z.id)===String(empId))||{}; const [y,m]=String(month||'').split('-').map(Number); if(!y||!m) return {off:0,wk:0,hol:0,offWorked:0,preJoin:0,days:MONTH_DAYS};
+  const salCtx=(empId,month,attList)=>{ const e=employees.find(z=>String(z.id)===String(empId))||{}; const [y,m]=String(month||'').split('-').map(Number); if(!y||!m) return {off:0,wk:0,wkLost:0,hol:0,offWorked:0,preJoin:0,days:MONTH_DAYS};
     const n=new Date(y,m,0).getDate(); const jd=String(e.joining_date||'').slice(0,10); let off=0,wk=0,hol=0,offWorked=0,preJoin=0;
     const worked={}; (attList||attendance).forEach(r=>{ if(String(r.employee_id)!==String(empId)) return; const v=r.status==='Half Day'?0.5:(r.status==='Present'?1:0); if(v) worked[String(r.work_date||'').slice(0,10)]=v; });
     for(let i=1;i<=n;i++){ const k=y+'-'+String(m).padStart(2,'0')+'-'+String(i).padStart(2,'0'); if(/^\d{4}-\d{2}-\d{2}$/.test(jd)&&k<jd){ preJoin++; continue; } const oi=offInfo(e,k,offSet); if(new Date(k+'T00:00:00Z').getUTCDay()===0||oi){ off++; if(String(oi).startsWith('Holiday')) hol++; else wk++; offWorked+=worked[k]||0; } }
-    return {off,wk,hol,offWorked,preJoin,days:n}; };
+    // Weekly off ke 2 din pehle aur 2 din baad bhi absent ho to wo weekly off paid nahi, absent me ginte hain.
+    const lost=lostWeeklyOffs(e,month,new Set(Object.keys(worked)),offSet,{today:istDate(0),joinDate:jd}); off-=lost.size; wk-=lost.size;
+    return {off,wk,wkLost:lost.size,hol,offWorked,preJoin,days:n}; };
   // Slip ke figures (absent, extra sunday) us employee-mahine ki apni attendance se nikalte hain (popup me load hoti hai).
   // Pehle page ki list (chalu mahina) use hoti thi, to doosre mahine ki slip me off din par kaam aur absent galat (0) aa jate the.
   const slipAtt=(empId,mth)=>(attView&&!attView.loading&&String(attView.employee_id)===String(empId)&&String(attView.month)===String(mth))?attView.rows:undefined;
@@ -429,7 +431,7 @@ export function HRAttendancePage() {
             <tr><th style={{...lab,background:band[0],textAlign:'left'}}>SALARY <span style={{fontWeight:400,textTransform:'none'}}>(Monthly)</span></th><td style={{...val,background:band[0]}}>{money(slip.basic_salary)}</td><td style={{...val,background:band[0]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[0]}}>{MONTH_DAYS}</td></tr>
             <tr><th style={{...lab,background:band[1],textAlign:'left'}}>PRESENT DAYS</th><td style={{...val,background:band[1]}}>{sin('present',80)}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{num(slipForm.present)}</td></tr>
             <tr><th style={{...lab,background:band[0],textAlign:'left'}}>PRESENT EXTRA SUNDAYS OR NIGHTS</th><td style={{...val,background:band[0]}}>{sin('extra_days',80)}</td><td style={{...val,background:band[0]}}>{Math.round(m.extraAmt)}</td><td style={{...val,background:band[0]}}>{num(slipForm.extra_days)}</td></tr>
-            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>WEEKLY OFF</th><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{m.wk}</td></tr>
+            <tr><th style={{...lab,background:band[1],textAlign:'left'}}>WEEKLY OFF{m.wkLost>0&&<span style={{fontWeight:400,textTransform:'none'}}> ({m.wkLost} din absent ke beech me, absent ginte hain)</span>}</th><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}>{m.wk}</td></tr>
             <tr><th style={{...lab,background:band[0],textAlign:'left'}}>HOLIDAY <span style={{fontWeight:400,textTransform:'none'}}>(paid)</span></th><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>-</td><td style={{...val,background:band[0]}}>{m.hol}</td></tr>
             <tr><th style={{...lab,background:band[1],textAlign:'left'}}>ABSENT DAYS</th><td style={{...val,background:band[1]}}>{m.absent>0?'-'+money(m.perDay*m.absent):'-'}</td><td style={{...val,background:band[1]}}>-</td><td style={{...val,background:band[1]}}><input type="number" min="0" step="any" title="Absent din (auto, badal sakte hain)" style={{width:56,textAlign:'center'}} value={m.absentRaw} onChange={e=>{ const v=Math.max(0,num(e.target.value)); setSlipForm({...slipForm,present:Math.max(0,m.working-v+m.offWorked),manual:true}); }}/> − {m.plUsed} paid leave = <strong>{m.absent}</strong></td></tr>
             <tr><th style={{...lab,background:band[0],textAlign:'left'}}>PAID DAYS</th><td style={{...val,background:band[0]}}>{money(m.basicAmt)}</td><td style={{...val,background:band[0]}}>{Math.round(m.perDay)}</td><td style={{...val,background:band[0]}}>{m.paidDays}</td></tr>
@@ -534,7 +536,7 @@ export function HRAttendancePage() {
         ['Salary (Monthly)',money(slip.basic_salary),Math.round(m.perDay),MONTH_DAYS],
         ['Present Days',num(slipForm.present),'-',num(slipForm.present)],
         ['Present Extra Sundays or Nights',num(slipForm.extra_days),Math.round(m.extraAmt),num(slipForm.extra_days)],
-        ['Weekly Off','-','-',m.wk],
+        ['Weekly Off'+(m.wkLost>0?' ('+m.wkLost+' din absent ginte hain)':''),'-','-',m.wk],
         ['Holiday (Paid)','-','-',m.hol],
         ['Absent Days',m.absent>0?'-'+money(m.perDay*m.absent):'-','-',m.absentRaw+' - '+m.plUsed+' paid leave = '+m.absent],
         ['Paid Days',money(m.basicAmt),Math.round(m.perDay),m.paidDays],
@@ -581,7 +583,7 @@ export function HRAttendancePage() {
       ${R(i++,'Salary <span style="font-weight:400;text-transform:none">(Monthly)</span>',money(slip.basic_salary),Math.round(m.perDay),MONTH_DAYS)}
       ${R(i++,'Present Days',num(slipForm.present),'-',num(slipForm.present))}
       ${R(i++,'Present Extra Sundays or Nights',num(slipForm.extra_days),Math.round(m.extraAmt),num(slipForm.extra_days))}
-      ${R(i++,'Weekly Off','-','-',m.wk)}
+      ${R(i++,'Weekly Off'+(m.wkLost>0?' ('+m.wkLost+' din absent ginte hain)':''),'-','-',m.wk)}
       ${R(i++,'Holiday <span style="font-weight:400;text-transform:none">(Paid)</span>','-','-',m.hol)}
       ${R(i++,'Absent Days',m.absent>0?'-'+money(m.perDay*m.absent):'-','-',m.absentRaw+' − '+m.plUsed+' paid leave = '+m.absent)}
       ${R(i++,'Paid Days',money(m.basicAmt),Math.round(m.perDay),m.paidDays)}
@@ -837,19 +839,20 @@ export function HRAttendancePage() {
         const dow=(d)=>{ const t=new Date(dateText(d)+'T00:00:00'); return isNaN(t)?'':t.toLocaleDateString('en-IN',{weekday:'short'}); };
         const attEmp=employees.find(z=>String(z.id)===String(attView.employee_id))||{};
         const SUN_BG='rgba(142,68,173,.18)', HOL_BG='rgba(230,126,34,.22)';
-        const dayInfo=(d)=>{ const k=dateText(d); const info=offInfo(attEmp,k,offSet); if(info.startsWith('Holiday')) return {kind:'hol',label:info,bg:HOL_BG,color:'#e67e22'}; const isSun=new Date(k+'T00:00:00Z').getUTCDay()===0; if(isSun||info) return {kind:'off',label:isSun?'Sunday':info,bg:SUN_BG,color:'#b07cc6'}; return null; };
+        const lostSet=lostWeeklyOffs(attEmp,attView.month,new Set(rows.filter(r=>r.status==='Present'||r.status==='Half Day').map(r=>dateText(r.work_date))),offSet,{today:istDate(0),joinDate:dateText(attEmp.joining_date)});
+        const dayInfo=(d)=>{ const k=dateText(d); if(lostSet.has(k)) return null; const info=offInfo(attEmp,k,offSet); if(info.startsWith('Holiday')) return {kind:'hol',label:info,bg:HOL_BG,color:'#e67e22'}; const isSun=new Date(k+'T00:00:00Z').getUTCDay()===0; if(isSun||info) return {kind:'off',label:isSun?'Sunday':info,bg:SUN_BG,color:'#b07cc6'}; return null; };
         const byDate={}; rows.forEach(r=>{ byDate[dateText(r.work_date)]=r; });
         const mp=String(attView.month||'').split('-'); const yy=Number(mp[0]), mm=Number(mp[1]);
         const dim=(yy&&mm)?new Date(yy,mm,0).getDate():0;
-        const shown=[]; for(let i=1;i<=dim;i++){ const k=mp[0]+'-'+String(mm).padStart(2,'0')+'-'+String(i).padStart(2,'0'); if(byDate[k]) shown.push({row:byDate[k],key:k}); else if(dayInfo(k)) shown.push({row:null,key:k}); else if(k<=istDate(0) && (!dateText(attEmp.joining_date)||k>=dateText(attEmp.joining_date))) shown.push({row:null,key:k,absent:true}); }
+        const shown=[]; for(let i=1;i<=dim;i++){ const k=mp[0]+'-'+String(mm).padStart(2,'0')+'-'+String(i).padStart(2,'0'); if(byDate[k]) shown.push({row:byDate[k],key:k}); else if(dayInfo(k)) shown.push({row:null,key:k}); else if(k<=istDate(0) && (!dateText(attEmp.joining_date)||k>=dateText(attEmp.joining_date))) shown.push({row:null,key:k,absent:true,lost:lostSet.has(k)}); }
         rows.forEach(r=>{ const k=dateText(r.work_date); if(!shown.some(z=>z.key===k)) shown.push({row:r,key:k}); });
         shown.sort((a,b)=>a.key<b.key?-1:1);
         const pdfAtt=()=>{
           const w=window.open('','_blank','width=900,height=720'); if(!w) return;
           const esc=(v)=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
           const pc=(x)=>{ const n=Number(x.punch_count)||0; if(x.single_punch){ const h=Number(new Date(x.first_in).toLocaleString('en-GB',{hour:'numeric',hourCycle:'h23',timeZone:'Asia/Kolkata'})); if(!isNaN(h)&&h>=SINGLE_PUNCH_OUT_FROM_HOUR) return ['Punch In nahi',timeIST(x.first_in)+' (sirf Out)']; return [timeIST(x.first_in),'1 punch']; } return [timeIST(x.first_in),timeIST(x.last_out)+(n>2?' · '+n+' punches':'')]; };
-          const body=shown.map(({row:x,key:k,absent})=>{ const di=dayInfo(k);
-            if(!x&&absent) return `<tr class="ab"><td>${dmy(k)}</td><td>${dow(k)}</td><td colspan="6" class="rd">Absent</td></tr>`;
+          const body=shown.map(({row:x,key:k,absent,lost})=>{ const di=dayInfo(k);
+            if(!x&&absent) return `<tr class="ab"><td>${dmy(k)}</td><td>${dow(k)}</td><td colspan="6" class="rd">Absent${lost?' (weekly off ke aage-peeche absent)':''}</td></tr>`;
             if(!x) return `<tr style="background:${di.bg}"><td>${dmy(k)}</td><td>${dow(k)}</td><td colspan="6"><b>${esc(di.label)}</b></td></tr>`;
             const isAbs=x.status==='Absent'; const [pin,pout]=pc(x);
             const cls=di?'':(isAbs?'ab':(Number(x.late_minutes)>0?'lt':'ok'));
@@ -875,8 +878,8 @@ export function HRAttendancePage() {
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}
           <div className="muted" style={{margin:'10px 0'}}>Present: <strong>{days}</strong> din{halfDays>0&&<> (Half Day: <strong>{halfDays}</strong>)</>}{absDays>0&&<> · Absent (kam ghante): <strong>{absDays}</strong></>} · Late: <strong>{lateDays}</strong> din · Work: <strong>{hm(hrs)==='-'?'0 min':hm(hrs)}</strong> · OT: <strong>{hm(ot)==='-'?'0 min':hm(ot)}</strong></div>
           <div className="tableWrap" style={{maxHeight:'60vh',overflow:'auto'}}><table className="table reportTable"><thead><tr><th>Date</th><th>Din</th><th>Punch In</th><th>Punch Out</th><th>Status</th><th>Late</th><th>Early Out</th><th>Work Hrs</th><th>OT Hrs</th><th></th></tr></thead><tbody>
-            {shown.map(({row:x,key:k,absent})=>{ const di=dayInfo(k);
-              if(!x&&absent) return <tr key={k} style={{background:'rgba(192,57,43,.16)'}}><td>{dmy(k)}</td><td style={{color:'#e74c3c',fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:'#e74c3c',fontWeight:700}}>Absent</td></tr>;
+            {shown.map(({row:x,key:k,absent,lost})=>{ const di=dayInfo(k);
+              if(!x&&absent) return <tr key={k} style={{background:'rgba(192,57,43,.16)'}}><td>{dmy(k)}</td><td style={{color:'#e74c3c',fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:'#e74c3c',fontWeight:700}}>Absent{lost?' (weekly off ke aage-peeche absent)':''}</td></tr>;
               if(!x) return <tr key={k} style={{background:di.bg}}><td>{dmy(k)}</td><td style={{color:di.color,fontWeight:700}}>{dow(k)}</td><td colSpan="7" style={{color:di.color,fontWeight:700}}>{di.label}</td></tr>;
               const isAbs=x.status==='Absent'; const tint=di?{background:di.bg}:(isAbs?{background:'rgba(192,57,43,.16)'}:rowTint(x));
               return <tr key={x.id||k} style={tint}><td>{dmy(x.work_date)}</td><td style={di?{color:di.color,fontWeight:700}:undefined}>{dow(x.work_date)}</td><td style={inTone(x)}>{punchCells(x,timeIST).inCell}</td><td>{punchCells(x,timeIST).outCell}</td><td style={isAbs&&!di?{color:'#e74c3c',fontWeight:700}:inTone(x)}>{x.status}{di&&<span style={{color:di.color,fontWeight:600}}> ({di.label})</span>}</td><td style={Number(x.late_minutes)>0?{color:'#c0392b',fontWeight:600}:(x.late_ok?{color:'#1e8e3e',fontWeight:600}:undefined)}>{x.late_ok?'Late OK':lateText(x.late_minutes)}</td><td style={Number(x.early_minutes)>0?{color:'#b7791f',fontWeight:600}:undefined}>{lateText(x.early_minutes)}</td><td>{hm(x.work_hours)}</td><td>{hm(x.overtime_hours)}</td><td style={{whiteSpace:'nowrap',position:'sticky',right:0,background:'var(--card,#fff)',boxShadow:'-6px 0 6px -6px rgba(0,0,0,.18)'}}>{Number(x.late_minutes)>0 && <button className="btn" title="Thoda late hai to maaf karein (late mark hat jayega)" onClick={()=>lateOk(x,true)}>OK</button>}{x.late_ok && <button className="btn" title="Late mark wapas lagayein" onClick={()=>lateOk(x,false)}>Wapas late</button>}</td></tr>; })}

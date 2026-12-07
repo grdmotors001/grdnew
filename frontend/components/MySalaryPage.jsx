@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { get } from '../lib/api';
 import { punchCells } from '../lib/punchView';
-import { offInfo } from '../lib/offDays';
+import { offInfo, lostWeeklyOffs } from '../lib/offDays';
 
 // Apni salary (mobile-friendly cards, slip jaisa table nahi) - sirf dekhne ke liye (koi edit / save nahi). Server token ke user ki hi salary deta hai.
 const MONTH_DAYS = 30;
@@ -30,6 +30,8 @@ const buildDays = (month, rows, emp, off) => {
   const n = new Date(y, m, 0).getDate(), today = todayIST(), jd = dateText(emp && emp.joining_date);
   const byDate = {}; rows.forEach((r) => { byDate[dateText(r.work_date)] = r; });
   const out = [];
+  // Weekly off ke 2 din pehle aur 2 din baad bhi absent ho to wo weekly off paid nahi, Absent me ginte hain.
+  const lost = lostWeeklyOffs(emp || {}, month, new Set(rows.filter((r) => r.status === 'Present' || r.status === 'Half Day').map((r) => dateText(r.work_date))), off || {}, { today, joinDate: jd });
   for (let i = 1; i <= n; i++) {
     const k = `${y}-${String(m).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
     if (/^\d{4}-\d{2}-\d{2}$/.test(jd) && k < jd) continue;
@@ -38,6 +40,7 @@ const buildDays = (month, rows, emp, off) => {
     const kind = info.startsWith('Holiday') ? 'hol' : (isSun || info) ? 'off' : '';
     const label = kind === 'hol' ? info : kind === 'off' ? (isSun ? 'Sunday' : info) : '';
     const row = byDate[k];
+    if (!row && lost.has(k)) { out.push({ key: k, row: null, kind: 'abs', label: 'Absent (weekly off ke aage-peeche absent)' }); continue; }
     if (row) out.push({ key: k, row, kind, label });
     else if (kind) out.push({ key: k, row: null, kind, label });
     else if (k <= today) out.push({ key: k, row: null, kind: 'abs', label: 'Absent' });
