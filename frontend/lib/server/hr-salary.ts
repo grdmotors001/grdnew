@@ -39,9 +39,9 @@ export async function hrSalaryOne(pool: any, e: any, month: string, adj: any | n
   const f = hrSalaryFigures(e, present, ot, cur);
   await pool.query(
     `INSERT INTO hr_salary (employee_id,salary_month,working_days,present_days,overtime_hours,basic_earned,allowances,overtime_amount,net_salary,status,extra_days,holiday_days,advance,pl_loan,present_override,paid_on,ot_override)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PROCESSED',$10,$11,$12,$13,$14,$15,$16)
-     ON CONFLICT(employee_id,salary_month) DO UPDATE SET working_days=EXCLUDED.working_days,present_days=EXCLUDED.present_days,overtime_hours=EXCLUDED.overtime_hours,basic_earned=EXCLUDED.basic_earned,allowances=EXCLUDED.allowances,overtime_amount=EXCLUDED.overtime_amount,net_salary=EXCLUDED.net_salary,status='PROCESSED',extra_days=EXCLUDED.extra_days,holiday_days=EXCLUDED.holiday_days,advance=EXCLUDED.advance,pl_loan=EXCLUDED.pl_loan,present_override=EXCLUDED.present_override,paid_on=EXCLUDED.paid_on,ot_override=EXCLUDED.ot_override`,
-    [e.id, month, HR_MONTH_DAYS, present, ot, f.basicEarned, f.allowances, f.otAmount, f.net, cur.extra_days, cur.holiday_days, cur.advance, cur.pl_loan, cur.present_override, cur.paid_on, cur.ot_override]);
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$17,$10,$11,$12,$13,$14,$15,$16)
+     ON CONFLICT(employee_id,salary_month) DO UPDATE SET working_days=EXCLUDED.working_days,present_days=EXCLUDED.present_days,overtime_hours=EXCLUDED.overtime_hours,basic_earned=EXCLUDED.basic_earned,allowances=EXCLUDED.allowances,overtime_amount=EXCLUDED.overtime_amount,net_salary=EXCLUDED.net_salary,status=EXCLUDED.status,extra_days=EXCLUDED.extra_days,holiday_days=EXCLUDED.holiday_days,advance=EXCLUDED.advance,pl_loan=EXCLUDED.pl_loan,present_override=EXCLUDED.present_override,paid_on=EXCLUDED.paid_on,ot_override=EXCLUDED.ot_override`,
+    [e.id, month, HR_MONTH_DAYS, present, ot, f.basicEarned, f.allowances, f.otAmount, f.net, cur.extra_days, cur.holiday_days, cur.advance, cur.pl_loan, cur.present_override, cur.paid_on, cur.ot_override, cur.paid_on ? "ISSUED" : "PROCESSED"]);
 }
 
 // Salary list / slip ke liye: employee ki detail + late summary ke saath.
