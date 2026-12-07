@@ -47,7 +47,7 @@ const istDate = (offsetDays=0) => new Date(Date.now()+19800000+offsetDays*864000
 // ---- Salary slip ko PDF banakar WhatsApp par bhejna (koi extra library nahi: slip canvas par bana kar single-page PDF me daalte hain) ----
 function drawSlipCanvas(d) {
   const S = 2, W = 900, cw = [330, 190, 170, 210], RH = 44, HH = 56;
-  const rows = d.rows, H = HH * 2 + RH * (rows.length + 4) + 4;
+  const rows = d.rows, H = RH * (rows.length + 4) + 8;
   const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
   const g = c.getContext('2d'); g.scale(S, S);
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
@@ -64,9 +64,6 @@ function drawSlipCanvas(d) {
   };
   const DARK = '#0b3361', LIGHT = '#e3edf9', GREEN = '#e2f0d9';
   let y = 0;
-  cell(0, y, X[3], HH, DARK, 'CASH SALARIES', { color: '#fff', size: 26, weight: '800' });
-  cell(X[3], y, cw[3], HH, DARK, 'EXTRA DETAILS', { color: '#fff', size: 18, weight: '800' });
-  y += HH;
   cell(0, y, W, RH, LIGHT, 'SALARY SLIP  -  SALARY FOR THE MONTH OF ' + (d.monthTitle || '____'), { size: 18, weight: '800', color: DARK });
   y += RH;
   cell(0, y, cw[0], RH, LIGHT, 'EMPLOYEE NAME', { size: 13, weight: '800' });
@@ -428,7 +425,6 @@ export function HRAttendancePage() {
     return <>
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}{notice && <div className="muted" style={{marginTop:10}}>{notice}</div>}
           <table style={{borderCollapse:'collapse',width:'100%',marginTop:14,border:'2px solid #0b3361',color:'#111'}}><tbody>
-            <tr><th style={{...hd,fontSize:22,padding:'12px 8px'}} colSpan="3">CASH SALARIES</th><th style={{...hd,fontSize:18}}>EXTRA DETAILS</th></tr>
             <tr><th colSpan="4" style={{...cell,background:'#e3edf9',color:'#0b3361',fontWeight:800,fontSize:17,letterSpacing:.5}}>SALARY SLIP — SALARY FOR THE MONTH OF {slipMonthTitle(slip.salary_month)}</th></tr>
             <tr><th style={lab}>EMPLOYEE NAME</th><td style={{...cell,background:'#fff',fontWeight:700,fontSize:17}} colSpan="2">{(()=>{ const ph=slip.photo_url||empById(slip.employee_id).photo_url; return <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:12}}>{ph?<img src={ph} alt="" style={{width:56,height:56,borderRadius:'50%',objectFit:'cover',border:'2px solid #0b3361',flexShrink:0}}/>:null}<span>{slip.employee_name}</span></div>; })()}</td><td style={{...cell,background:'#fff',padding:0}}><div style={{display:'flex',alignItems:'stretch'}}><div style={{...lab,border:0,borderRight:'1px solid #333',flex:1,display:'flex',alignItems:'center',justifyContent:'center'}}>PAY DATE</div><div style={{flex:1,fontWeight:700,fontSize:16,padding:'10px 6px',textAlign:'center'}}>{monthEnd(slip.salary_month)}</div></div></td></tr>
             <tr><th style={hd}>DESCRIPTION</th><th style={hd}>AMOUNT (₹)</th><th style={hd}>PER DAY (₹)</th><th style={hd}>DAYS / EXTRA</th></tr>
@@ -581,7 +577,6 @@ export function HRAttendancePage() {
       .net .sub .k{background:#e2f0d9}
     </style></head><body>
       <table>
-      <tr><th class="hd t" colspan="3">CASH SALARIES</th><th class="hd" style="font-size:18px">EXTRA DETAILS</th></tr>
       <tr><th colspan="4" class="lab" style="font-size:17px;color:#0b3361;letter-spacing:.5px;padding:10px 8px">SALARY SLIP — SALARY FOR THE MONTH OF ${slipMonthTitle(slip.salary_month)}</th></tr>
       <tr><th class="lab">EMPLOYEE NAME</th><td colspan="2" style="font-size:17px">${(()=>{ const ph=String(slip.photo_url||empById(slip.employee_id).photo_url||'').replace(/"/g,'&quot;'); return '<div style="display:flex;align-items:center;justify-content:center;gap:12px">'+(ph?'<img src="'+ph+'" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid #0b3361"/>':'')+'<span>'+slip.employee_name+'</span></div>'; })()}</td><td class="sub"><div><span class="k">PAY DATE</span><span class="v">${monthEnd(slip.salary_month)}</span></div></td></tr>
       <tr><th class="hd">DESCRIPTION</th><th class="hd">AMOUNT (₹)</th><th class="hd">PER DAY (₹)</th><th class="hd">DAYS / EXTRA</th></tr>
