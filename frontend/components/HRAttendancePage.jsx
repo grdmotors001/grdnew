@@ -157,6 +157,10 @@ export function HRAttendancePage() {
     const worked={}; (attList||attendance).forEach(r=>{ if(String(r.employee_id)!==String(empId)) return; const v=r.status==='Half Day'?0.5:(r.status==='Present'?1:0); if(v) worked[String(r.work_date||'').slice(0,10)]=v; });
     for(let i=1;i<=n;i++){ const k=y+'-'+String(m).padStart(2,'0')+'-'+String(i).padStart(2,'0'); if(/^\d{4}-\d{2}-\d{2}$/.test(jd)&&k<jd){ preJoin++; continue; } const oi=offInfo(e,k,offSet); if(new Date(k+'T00:00:00Z').getUTCDay()===0||oi){ off++; if(String(oi).startsWith('Holiday')) hol++; else wk++; offWorked+=worked[k]||0; } }
     return {off,wk,hol,offWorked,preJoin,days:n}; };
+  // Slip ke figures (absent, extra sunday) us employee-mahine ki apni attendance se nikalte hain (popup me load hoti hai).
+  // Pehle page ki list (chalu mahina) use hoti thi, to doosre mahine ki slip me off din par kaam aur absent galat (0) aa jate the.
+  const slipAtt=(empId,mth)=>(attView&&!attView.loading&&String(attView.employee_id)===String(empId)&&String(attView.month)===String(mth))?attView.rows:undefined;
+  const slipCtxOf=(s)=>salCtx(s.employee_id,s.salary_month,slipAtt(s.employee_id,s.salary_month));
   const lateCutOf=(r)=>(r.late_cut!==null&&r.late_cut!==undefined&&r.late_cut!=='')?num(r.late_cut):lateCutFor(r.late_days);
   const extraOf=(r,c)=>num(r.extra_days)>0?num(r.extra_days):c.offWorked;
   useEffect(()=>{ (async()=>{ try{ const o=await get('/hr/off-settings'); setOffSet({weekly_off:o.weekly_off||[],holidays:o.holidays||[]}); }catch(_){} })(); },[tab]);
@@ -411,7 +415,7 @@ export function HRAttendancePage() {
     try { const r=await get('/hr/attendance?month='+mth+'&employee_id='+x.employee_id); setAttView(v=>v&&({...v,rows:r.attendance||[],loading:false})); }
     catch(err){ setError(err.message); setAttView(v=>v&&({...v,loading:false})); }
   };
-  const renderSlip=()=>{ if(!slip) return null; const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)}); const cell={border:'1px solid var(--border,#999)',padding:'10px 12px',textAlign:'center'}; const th={...cell,fontWeight:700,textTransform:'uppercase',fontSize:13}; const hd={...cell,background:'#0b3361',color:'#fff',fontWeight:800,fontSize:14,letterSpacing:.5}; const lab={...cell,background:'#e3edf9',fontWeight:800,fontSize:13}; const val={...cell,fontWeight:700,fontSize:16}; const band=['#e3edf9','#ffffff']; const autoOt=Math.round((attView?attView.rows:[]).reduce((a,r)=>a+num(r.overtime_hours),0)*100)/100; const autoLate=lateCutFor(slip.late_days); const miniBtn={marginLeft:6,padding:'4px 8px',fontSize:12}; const sin=(k,w)=><input type="number" min="0" step="any" style={{width:w||90,textAlign:'center'}} value={slipForm[k]} onChange={e=>setSlipForm({...slipForm,[k]:e.target.value,...(k==='present'?{manual:true}:{})})}/>;
+  const renderSlip=()=>{ if(!slip) return null; const m=slipMath(slip,{...slipForm,...slipCtxOf(slip)}); const cell={border:'1px solid var(--border,#999)',padding:'10px 12px',textAlign:'center'}; const th={...cell,fontWeight:700,textTransform:'uppercase',fontSize:13}; const hd={...cell,background:'#0b3361',color:'#fff',fontWeight:800,fontSize:14,letterSpacing:.5}; const lab={...cell,background:'#e3edf9',fontWeight:800,fontSize:13}; const val={...cell,fontWeight:700,fontSize:16}; const band=['#e3edf9','#ffffff']; const autoOt=Math.round((attView?attView.rows:[]).reduce((a,r)=>a+num(r.overtime_hours),0)*100)/100; const autoLate=lateCutFor(slip.late_days); const miniBtn={marginLeft:6,padding:'4px 8px',fontSize:12}; const sin=(k,w)=><input type="number" min="0" step="any" style={{width:w||90,textAlign:'center'}} value={slipForm[k]} onChange={e=>setSlipForm({...slipForm,[k]:e.target.value,...(k==='present'?{manual:true}:{})})}/>;
     return <>
           {error && <div className="error" style={{marginTop:10}}>{error}</div>}{notice && <div className="muted" style={{marginTop:10}}>{notice}</div>}
           <table style={{borderCollapse:'collapse',width:'100%',marginTop:14,border:'2px solid #0b3361',color:'#111'}}><tbody>
@@ -441,9 +445,9 @@ export function HRAttendancePage() {
             {slipMsg&&<span className="muted" style={{marginLeft:8}}>{slipMsg}</span>}
           </div>
     </>; };
-  const openSlip=(r)=>{
+  const openSlip=(r,att)=>{
     setSlip(r); setNotice(''); setError('');
-    setSlipForm({present:num(r.present_days),extra_days:extraOf(r,salCtx(r.employee_id,r.salary_month)),holiday_days:num(r.holiday_days),late_cut:lateCutOf(r),ot:num(r.overtime_hours),otManual:r.ot_override!==null&&r.ot_override!==undefined,advance:num(r.advance),pl_loan:num(r.pl_loan),paid_on:String(r.paid_on||'').slice(0,10),manual:r.present_override!==null&&r.present_override!==undefined});
+    setSlipForm({present:num(r.present_days),extra_days:extraOf(r,salCtx(r.employee_id,r.salary_month,att||slipAtt(r.employee_id,r.salary_month))),holiday_days:num(r.holiday_days),late_cut:lateCutOf(r),ot:num(r.overtime_hours),otManual:r.ot_override!==null&&r.ot_override!==undefined,advance:num(r.advance),pl_loan:num(r.pl_loan),paid_on:String(r.paid_on||'').slice(0,10),manual:r.present_override!==null&&r.present_override!==undefined});
   };
   // Salary tab ke "Slip" button se: wahi popup (Attendance + Salary dono tab), Salary tab pehle se khula.
   const openSlipPopup=async(x)=>{
@@ -451,7 +455,7 @@ export function HRAttendancePage() {
     setAttPop('salary'); setError(''); setNotice('');
     setAttView({employee_id:x.employee_id,name:x.employee_name,code:x.employee_code,month:mth,rows:[],loading:true,salaryChecked:true});
     openSlip(x);
-    try { const r=await get('/hr/attendance?month='+mth+'&employee_id='+x.employee_id); setAttView(v=>v&&({...v,rows:r.attendance||[],loading:false})); }
+    try { const r=await get('/hr/attendance?month='+mth+'&employee_id='+x.employee_id); setAttView(v=>v&&({...v,rows:r.attendance||[],loading:false})); openSlip(x,r.attendance||[]); }
     catch(err){ setError(err.message); setAttView(v=>v&&({...v,loading:false})); }
   };
   const lateOk=async(x,ok)=>{
@@ -504,7 +508,7 @@ export function HRAttendancePage() {
     setSlip(null);
     try {
       const r=await get('/hr/salary?month='+attView.month+'&employee_id='+attView.employee_id,{noClientCache:true}); const rows=(r.salaries||r.rows||[]).filter(z=>String(z.salary_month)===String(attView.month));
-      if(rows.length) openSlip(rows[0]); else setSlip(null);
+      if(rows.length) openSlip(rows[0],(attView&&!attView.loading&&String(attView.month)===String(rows[0].salary_month))?attView.rows:undefined); else setSlip(null);
       setAttView(v=>v&&({...v,salaryChecked:true}));
     } catch(err){ setError(err.message); setAttView(v=>v&&({...v,salaryChecked:true})); }
   };
@@ -520,7 +524,7 @@ export function HRAttendancePage() {
   const shareSlipWhatsApp=async()=>{
     setSlipMsg('');
     try{
-      const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)});
+      const m=slipMath(slip,{...slipForm,...slipCtxOf(slip)});
       const dd=new Date(), issueDate=String(dd.getDate()).padStart(2,'0')+'-'+String(dd.getMonth()+1).padStart(2,'0')+'-'+dd.getFullYear();
       const rows=[
         ['Salary (Monthly)',money(slip.basic_salary),Math.round(m.perDay),MONTH_DAYS],
@@ -551,7 +555,7 @@ export function HRAttendancePage() {
     }catch(e){ if(e&&e.name==='AbortError')return; setSlipMsg('WhatsApp share nahi ho saka: '+(e.message||e)); }
   };
   const printSlip=()=>{
-    const m=slipMath(slip,{...slipForm,...salCtx(slip.employee_id,slip.salary_month)}); const w=window.open('','_blank','width=760,height=720'); if(!w) return;
+    const m=slipMath(slip,{...slipForm,...slipCtxOf(slip)}); const w=window.open('','_blank','width=760,height=720'); if(!w) return;
     const R=(i,a,x,y,z)=>`<tr class="${i%2?'w':'b'}"><th class="l">${a}</th><td>${x??'-'}</td><td>${y??'-'}</td><td>${z??'-'}</td></tr>`;
     let i=0;
     w.document.write(`<html><head><title>Salary Slip - ${slip.employee_name}</title><style>
