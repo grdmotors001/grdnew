@@ -552,12 +552,12 @@ export function HRAttendancePage() {
       const blob=await canvasToPdfBlob(canvas);
       const fname='Salary-Slip-'+String(slip.employee_name||'employee').replace(/[^A-Za-z0-9]+/g,'-')+'-'+slip.salary_month+'.pdf';
       const file=new File([blob],fname,{type:'application/pdf'});
-      const text='Namaste '+slip.employee_name+', '+slip.salary_month+' ki salary slip. Net salary: '+money(m.net);
-      if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file],title:'Salary Slip',text}); return; }
+      // Sirf PDF jayegi: koi text/title/Namaste message nahi.
+      if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); return; }
       // Computer par seedha file attach nahi ho sakti: PDF download hogi aur employee ki WhatsApp chat khulegi, wahan Attach se bhej dein.
       const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download=fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),10000);
       const mob=String(empById(slip.employee_id).mobile||'').replace(/\D/g,'').slice(-10);
-      window.open('https://wa.me/'+(mob?'91'+mob:'')+'?text='+encodeURIComponent(text),'_blank');
+      window.open('https://wa.me/'+(mob?'91'+mob:''),'_blank');
       setSlipMsg('PDF downloaded. Attach (📎) this PDF in the WhatsApp chat to send it.');
     }catch(e){ if(e&&e.name==='AbortError')return; setSlipMsg('Could not share on WhatsApp: '+(e.message||e)); }
   };
