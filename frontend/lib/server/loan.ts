@@ -84,6 +84,67 @@ async function chfplSubmitLoan(body:any){
   }
 }
 
+
+// ---------------- Loan draft (Step 1 application -> Step 2 documents -> Step 3 submit) ----------------
+// Draft + documents GRD ke Postgres me rehte hain. CHFPL me application sirf final Submit par banti hai,
+// phir saare documents CHFPL ko bhej diye jaate hain. Koi document mandatory nahi.
+let loanDraftSchemaReady:Promise<void>|null=null;
+function ensureLoanDraftSchema():Promise<void>{
+  if(!loanDraftSchemaReady){
+    loanDraftSchemaReady=(async()=>{
+      await pool.query("CREATE TABLE IF NOT EXISTS loan_draft (id bigserial PRIMARY KEY, dealer_id bigint NOT NULL, payload jsonb NOT NULL DEFAULT '{}'::jsonb, status text NOT NULL DEFAULT 'DRAFT', loan_workflow_id bigint, chfpl_loan_id bigint, created_at timestamptz NOT NULL DEFAULT NOW(), updated_at timestamptz NOT NULL DEFAULT NOW())");
+      await pool.query("CREATE TABLE IF NOT EXISTS loan_draft_document (id bigserial PRIMARY KEY, draft_id bigint NOT NULL REFERENCES loan_draft(id) ON DELETE CASCADE, party text NOT NULL, doc_type text NOT NULL, file_name text, mime text NOT NULL, data bytea NOT NULL, uploaded_to_chfpl boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT NOW(), UNIQUE(draft_id,party,doc_type))");
+    })().catch((e:any)=>{loanDraftSchemaReady=null;throw e});
+  }
+  return loanDraftSchemaReady;
+}
+// CHFPL ke popup (DOC_SLOTS) jaisi hi list. house_photo naya hai (CHFPL migration 0040).
+const DRAFT_DOC_SLOTS:Record<string,string[]>={
+  applicant:["photo","house_photo","aadhaar_front","aadhaar_back","pan","voter_front","voter_back","electricity_bill","address_proof","income_proof","bank_statement"],
+  co_borrower:["photo","aadhaar_front","aadhaar_back","pan"],
+  guarantor:["photo","aadhaar_front","aadhaar_back","voter_front","voter_back","electricity_bill","pan"]
+};
+const DRAFT_MAX_FILE_BYTES=2.5*1024*1024; // Vercel body limit ~4.5 MB (base64 ke saath)
+function draftDealerId(a:any,b:any){return a?.scope==="dealer"?num(a.dealer_id):num(b?.dealer_id)}
+async function loadDraft(id:any,dealerId:number){
+  const did=idOf(id);if(!did||!dealerId)return null;
+  return (await pool.query("SELECT * FROM loan_draft WHERE id=$1 AND dealer_id=$2 LIMIT 1",[did,dealerId])).rows[0]||null;
+}
+async function draftDocList(draftId:number){
+  return (await pool.query("SELECT party,doc_type,file_name,uploaded_to_chfpl,created_at FROM loan_draft_document WHERE draft_id=$1 ORDER BY id",[draftId])).rows;
+}
+// Draft ke documents CHFPL ko bhejta hai (bridge secret ke saath). Jo fail ho wo draft me rehte hain, retry ho sakta hai.
+async function pushDraftDocs(draftId:number,chfplLoanId:number){
+  const base=String(process.env.CHFPL_API_URL||'').replace(/\/$/,'');
+  const secret=String(process.env.CHFPL_GRD_BRIDGE_SECRET||'').trim();
+  const docs=(await pool.query("SELECT id,party,doc_type,file_name,mime,data FROM loan_draft_document WHERE draft_id=$1 AND NOT uploaded_to_chfpl ORDER BY id",[draftId])).rows;
+  const failed:{party:string,doc_type:string,error:string}[]=[];
+  let uploaded=0;
+  if(!docs.length)return {uploaded,failed,total:0};
+  if(!base||!secret){return {uploaded,failed:docs.map((d:any)=>({party:d.party,doc_type:d.doc_type,error:'CHFPL bridge is not configured.'})),total:docs.length};}
+  const sendOne=async(d:any)=>{
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),25000);
+    try{
+      const r=await fetch(base+'/api/dealer/grd-upload-kyc-document',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','x-grd-bridge-secret':secret,'Accept':'application/json'},
+        body:JSON.stringify({application_id:chfplLoanId,party:d.party,doc_type:d.doc_type,file_name:d.file_name||(d.doc_type+'.jpg'),data_url:'data:'+d.mime+';base64,'+Buffer.from(d.data).toString('base64')}),
+        signal:controller.signal,cache:'no-store'
+      });
+      const j:any=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(j?.error||('HTTP '+r.status));
+      await pool.query("UPDATE loan_draft_document SET uploaded_to_chfpl=true WHERE id=$1",[d.id]);
+      uploaded++;
+    }catch(e:any){
+      failed.push({party:d.party,doc_type:d.doc_type,error:e?.name==='AbortError'?'timeout':String(e?.message||'upload failed')});
+    }finally{clearTimeout(timer)}
+  };
+  // 3-3 ek saath, taaki serverless time limit me rahe
+  for(let i=0;i<docs.length;i+=3)await Promise.all(docs.slice(i,i+3).map(sendOne));
+  return {uploaded,failed,total:docs.length};
+}
+
 // ---------------- GET ----------------
 export async function loanGet(path:string[],a:any):Promise<Response|null>{
   const p=path.join("/");
@@ -279,6 +340,100 @@ export async function loanPost(req:Request,path:string[],b:any,a:any):Promise<Re
         }
       }
       return Response.json({success:true,total:applications.length,updated,inserted,skipped});
+    }
+
+    // ----- Draft: Step 1 (application save) -----
+    if(p==="dealer/loan-draft"){
+      await ensureLoanDraftSchema();
+      const did=draftDealerId(a,b);
+      if(!did)return Response.json({error:"Dealer not found."},{status:400});
+      const borrower=b.borrower||{};
+      const vl=b.vehicle_loan||{};
+      if(!String(borrower.full_name||"").trim()||!/^[0-9]{10}$/.test(String(borrower.phone||"")))return Response.json({error:"Borrower name aur 10-digit phone required hai."},{status:400});
+      if(!/^[0-9]{12}$/.test(String(borrower.aadhaar||"")))return Response.json({error:"12-digit Aadhaar required hai."},{status:400});
+      if(!idOf(vl.vehicle_model_id||vl.grd_model_id))return Response.json({error:"Vehicle model select karein."},{status:400});
+      if(!num(vl.loan_amount_requested)||!num(vl.tenure_months))return Response.json({error:"Loan amount aur tenure required hai."},{status:400});
+      const payload={customer_id:b.customer_id||null,borrower,guarantor:b.guarantor||{},co_borrower:b.co_borrower||{},vehicle_loan:vl,loan_type:b.loan_type||"NEW"};
+      const existing=b.draft_id?await loadDraft(b.draft_id,did):null;
+      if(b.draft_id&&!existing)return Response.json({error:"Draft nahi mila."},{status:404});
+      if(existing){
+        if(existing.status!=="DRAFT")return Response.json({error:"Ye application pehle hi submit ho chuki hai."},{status:409});
+        await pool.query("UPDATE loan_draft SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2",[JSON.stringify(payload),existing.id]);
+        return Response.json({success:true,draft_id:Number(existing.id),documents:await draftDocList(Number(existing.id))});
+      }
+      const ins=await pool.query("INSERT INTO loan_draft (dealer_id,payload) VALUES ($1,$2::jsonb) RETURNING id",[did,JSON.stringify(payload)]);
+      return Response.json({success:true,draft_id:Number(ins.rows[0].id),documents:[]},{status:201});
+    }
+    // ----- Draft: resume (payload + kaun se documents upload hain) -----
+    if(p==="dealer/loan-draft-get"){
+      await ensureLoanDraftSchema();
+      const d=await loadDraft(b.draft_id,draftDealerId(a,b));
+      if(!d)return Response.json({error:"Draft nahi mila."},{status:404});
+      return Response.json({success:true,draft_id:Number(d.id),status:d.status,payload:d.payload,documents:await draftDocList(Number(d.id))});
+    }
+    // ----- Draft: Step 2 (ek document upload / replace) -----
+    if(p==="dealer/loan-draft-document"){
+      await ensureLoanDraftSchema();
+      const d=await loadDraft(b.draft_id,draftDealerId(a,b));
+      if(!d)return Response.json({error:"Draft nahi mila."},{status:404});
+      if(d.status!=="DRAFT")return Response.json({error:"Application submit ho chuki hai, ab yahan document nahi badal sakte."},{status:409});
+      const party=String(b.party||""),docType=String(b.doc_type||"");
+      if(!(DRAFT_DOC_SLOTS[party]||[]).includes(docType))return Response.json({error:"Ye document type allowed nahi hai."},{status:400});
+      const m=/^data:(image\/jpeg|image\/png|application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/.exec(String(b.data_url||""));
+      if(!m)return Response.json({error:"File format galat hai (sirf JPG/PNG/PDF)."},{status:400});
+      const buf=Buffer.from(m[2],"base64");
+      if(!buf.length)return Response.json({error:"File khali hai."},{status:400});
+      if(buf.length>DRAFT_MAX_FILE_BYTES)return Response.json({error:"File 2.5 MB se badi hai. Dobara capture karein."},{status:413});
+      await pool.query(
+        "INSERT INTO loan_draft_document (draft_id,party,doc_type,file_name,mime,data) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (draft_id,party,doc_type) DO UPDATE SET file_name=EXCLUDED.file_name,mime=EXCLUDED.mime,data=EXCLUDED.data,uploaded_to_chfpl=false,created_at=NOW()",
+        [d.id,party,docType,String(b.file_name||(docType+".jpg")).slice(0,120),m[1],buf]
+      );
+      await pool.query("UPDATE loan_draft SET updated_at=NOW() WHERE id=$1",[d.id]);
+      return Response.json({success:true,party,doc_type:docType});
+    }
+    if(p==="dealer/loan-draft-document-delete"){
+      await ensureLoanDraftSchema();
+      const d=await loadDraft(b.draft_id,draftDealerId(a,b));
+      if(!d)return Response.json({error:"Draft nahi mila."},{status:404});
+      if(d.status!=="DRAFT")return Response.json({error:"Application submit ho chuki hai."},{status:409});
+      await pool.query("DELETE FROM loan_draft_document WHERE draft_id=$1 AND party=$2 AND doc_type=$3",[d.id,String(b.party||""),String(b.doc_type||"")]);
+      return Response.json({success:true});
+    }
+    // ----- Draft: Step 3 (final Submit: CHFPL me application banao, phir documents bhejo) -----
+    if(p==="dealer/loan-draft-submit"){
+      await ensureLoanDraftSchema();
+      const dealerId=draftDealerId(a,b);
+      const d=await loadDraft(b.draft_id,dealerId);
+      if(!d)return Response.json({error:"Draft nahi mila."},{status:404});
+      if(d.status!=="DRAFT")return Response.json({error:"Ye application pehle hi submit ho chuki hai."},{status:409});
+      // Double-click / double-tap se do application na bane: status ko atomically SUBMITTING karo.
+      const lock=await pool.query("UPDATE loan_draft SET status='SUBMITTING',updated_at=NOW() WHERE id=$1 AND status='DRAFT' RETURNING id",[d.id]);
+      if(!lock.rowCount)return Response.json({error:"Submit already chal raha hai."},{status:409});
+      let sub:Response|null=null;
+      try{
+        sub=await loanPost(req,["dealer","submit-loan"],{...(d.payload||{}),dealer_id:d.dealer_id},a);
+      }catch(e:any){
+        await pool.query("UPDATE loan_draft SET status='DRAFT',updated_at=NOW() WHERE id=$1",[d.id]);
+        throw e;
+      }
+      const sd:any=sub?await sub.clone().json().catch(()=>({})):{};
+      if(!sub||(!sub.ok&&sub.status!==202)){
+        await pool.query("UPDATE loan_draft SET status='DRAFT',updated_at=NOW() WHERE id=$1",[d.id]);
+        return Response.json({error:sd?.error||"Loan submit nahi hui."},{status:sub?.status||500});
+      }
+      const chfplLoanId=idOf(sd.chfpl_loan_id);
+      const synced=sd.sync_status==="SYNCED"&&!!chfplLoanId;
+      await pool.query("UPDATE loan_draft SET status=$1,loan_workflow_id=$2,chfpl_loan_id=$3,updated_at=NOW() WHERE id=$4",[synced?"SUBMITTED":"PENDING_SYNC",idOf(sd.application_id),chfplLoanId||null,d.id]);
+      const documents=synced?await pushDraftDocs(Number(d.id),chfplLoanId as number):{uploaded:0,failed:[],total:(await draftDocList(Number(d.id))).length,pending_sync:true};
+      return Response.json({...sd,draft_id:Number(d.id),documents},{status:sub.status});
+    }
+    // ----- Draft: jo documents CHFPL tak nahi pahunche unko dobara bhejo -----
+    if(p==="dealer/loan-draft-retry-documents"){
+      await ensureLoanDraftSchema();
+      const d=await loadDraft(b.draft_id,draftDealerId(a,b));
+      if(!d)return Response.json({error:"Draft nahi mila."},{status:404});
+      if(!d.chfpl_loan_id)return Response.json({error:"Application abhi CHFPL se sync nahi hui."},{status:409});
+      return Response.json({success:true,draft_id:Number(d.id),documents:await pushDraftDocs(Number(d.id),Number(d.chfpl_loan_id))});
     }
     if(p==="dealer/submit-loan"){
       await ensureLoanWorkflowBridgeSchema();

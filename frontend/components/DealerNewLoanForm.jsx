@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { get, post } from '../lib/api';
+import { DealerLoanDocuments } from './DealerLoanDocuments';
 
 const blankPerson = {
   full_name:'', phone:'', email:'', dob:'', gender:'', pan:'', aadhaar:'',
@@ -33,26 +34,6 @@ function PersonFields({ value, setValue, title, relationLabel, compact=false }) 
   </div>;
 }
 
-async function fileToDataUrl(file){
-  // Vercel/serverless request bodies are limited; camera photos can easily be
-  // several MB. Compress browser images before embedding them in JSON.
-  if(String(file?.type||'').startsWith('image/')){
-    try{
-      const bitmap=await createImageBitmap(file);
-      const max=1600;
-      const scale=Math.min(1,max/Math.max(bitmap.width,bitmap.height));
-      const canvas=document.createElement('canvas');
-      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
-      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-      const ctx=canvas.getContext('2d');
-      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-      bitmap.close?.();
-      return canvas.toDataURL('image/jpeg',0.72);
-    }catch{}
-  }
-  return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)});
-}
-
 export function DealerNewLoanForm({ onBack }) {
   const [step,setStep]=useState('borrower');
   const [borrower,setBorrower]=useState(blankPerson);
@@ -63,9 +44,9 @@ export function DealerNewLoanForm({ onBack }) {
   const [loanType,setLoanType]=useState('NEW');
   const [loanMasters,setLoanMasters]=useState({models:[],loan_types:[]});
   const [saving,setSaving]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState(null);
-  const [customerPhoto,setCustomerPhoto]=useState(null);
-  const [documents,setDocuments]=useState([]);
-  const [documentPreviews,setDocumentPreviews]=useState([]);
+  const [draftId,setDraftId]=useState(null);
+  const [phase,setPhase]=useState('form'); // form -> docs (Step 2) -> success
+  const [retryMsg,setRetryMsg]=useState('');
 
   useEffect(()=>{
     let cancelled=false;
@@ -81,42 +62,47 @@ export function DealerNewLoanForm({ onBack }) {
     setVehicleLoan(prev=>({...prev,[k]:v}));
   }
 
-  async function submit(){
+  async function retryDocs(){
+    setRetryMsg('Retrying…');
+    try{
+      const d=await post('/dealer/loan-draft-retry-documents',{draft_id:success.draft_id},{timeoutMs:90000});
+      const r=d.documents||{};
+      setSuccess(prev=>({...prev,documents:{...prev.documents,uploaded:(prev.documents?.uploaded||0)+(r.uploaded||0),failed:r.failed||[]}}));
+      setRetryMsg(r.failed?.length?`${r.failed.length} document abhi bhi fail hue.`:'Sab documents CHFPL tak pahunch gaye.');
+    }catch(e){setRetryMsg(e.message||'Retry nahi hua.')}
+  }
+
+  // Step 1: sirf application save hoti hai (documents Step 2 me). CHFPL me abhi kuch nahi jaata.
+  async function saveApplication(){
     setError('');
     if(!borrower.full_name||!/^[0-9]{10}$/.test(borrower.phone)){setError('Borrower name aur 10-digit phone required hai.');setStep('borrower');return;}
     if(!/^[0-9]{12}$/.test(borrower.aadhaar||'')){setError('12-digit Aadhaar required hai.');setStep('borrower');return;}
-    if(!customerPhoto){setError('Customer photo mandatory hai.');setStep('borrower');return;}
-    if(!documents.length){setError('At least one customer document mandatory hai.');setStep('borrower');return;}
+    if(!vehicleLoan.vehicle_model_id){setError('Vehicle model select karein.');setStep('loan');return;}
     if(!vehicleLoan.loan_amount_requested||!vehicleLoan.tenure_months){setError('Loan amount aur tenure mandatory hai.');setStep('loan');return;}
     setSaving(true);
     try{
-      const photoData=customerPhoto ? await fileToDataUrl(customerPhoto) : null;
-      const documentData=await Promise.all(documents.map(async f=>({
-        name:f.name,
-        type:String(f.type||'application/octet-stream').startsWith('image/')?'image/jpeg':f.type,
-        data_url:await fileToDataUrl(f)
-      })));
-      const approxBytes=[photoData,...documentData.map(x=>x.data_url)].filter(Boolean)
-        .reduce((n,x)=>n+Math.ceil(String(x).length*0.75),0);
-      if(approxBytes>3*1024*1024){
-        throw new Error('Photo/documents ka total size 3 MB se kam rakhein. Mobile photo automatically compress hoti hai.');
-      }
-      const d=await post('/dealer/submit-loan',{
-        customer_id:customerId||null,borrower,guarantor,co_borrower:coBorrower,vehicle_loan:vehicleLoan,
-        loan_type:loanType,
-        customer_photo:customerPhoto ? {name:customerPhoto.name,type:'image/jpeg',data_url:photoData} : null,
-        documents:documentData
-      }, { timeoutMs: 60000 });
-      setSuccess(d);
-    }catch(e){setError(e.message||'Loan application save nahi hui.')}
+      const d=await post('/dealer/loan-draft',{
+        draft_id:draftId,customer_id:customerId||null,borrower,guarantor,co_borrower:coBorrower,vehicle_loan:vehicleLoan,loan_type:loanType
+      },{ timeoutMs: 30000 });
+      setDraftId(d.draft_id);
+      setPhase('docs');
+    }catch(e){setError(e.message||'Application save nahi hui.')}
     finally{setSaving(false);}
   }
 
   if(success) return <div className="dealerLoanPage"><div className="dealerSuccessCard">
     <div className="dealerSuccessIcon">✓</div><span className="dealerFormEyebrow">APPLICATION SAVED</span><h1>Loan Application Submitted</h1>
     <div className="dealerSuccessGrid"><div><small>Customer</small><b>{success.customer?.full_name||borrower.full_name}</b></div><div><small>Application No.</small><b>{success.sync_status==='PENDING_CHFPL_SYNC'?'Pending CHFPL sync':(success.application_no||'Pending CHFPL sync')}</b></div></div>
-    <p className="muted">{success.sync_status==='PENDING_CHFPL_SYNC'?'Loan GRD me save ho gaya hai. CHFPL sync pending hai; status automatically update ho jayega.':'Borrower, Guaranter aur Co-Borrower details submission ke saath linked hain.'}</p><button className="btn primary" onClick={onBack}>Back to Dealer Dashboard</button>
+    {success.documents&&success.documents.total>0&&<p className="muted">Documents: {success.documents.uploaded}/{success.documents.total} CHFPL tak pahunch gaye{success.documents.failed?.length>0?` · ${success.documents.failed.length} fail`:''}{success.documents.pending_sync?' · CHFPL sync ke baad bheje jayenge':''}</p>}{success.documents?.failed?.length>0&&success.draft_id&&<p><button className="btn" type="button" onClick={retryDocs}>Failed documents dobara bhejein</button> <span className="muted">{retryMsg}</span></p>}<p className="muted">{success.sync_status==='PENDING_CHFPL_SYNC'?'Loan GRD me save ho gaya hai. CHFPL sync pending hai; status automatically update ho jayega.':'Borrower, Guaranter aur Co-Borrower details submission ke saath linked hain.'}</p><button className="btn primary" onClick={onBack}>Back to Dealer Dashboard</button>
   </div></div>;
+
+  if(phase==='docs'&&draftId) return <DealerLoanDocuments
+    draftId={draftId}
+    parties={{applicant:borrower.full_name||'Applicant',guarantor:guarantor.full_name||'',co_borrower:coBorrower.full_name||''}}
+    summary={{name:borrower.full_name,phone:borrower.phone,amount:vehicleLoan.loan_amount_requested,tenure:vehicleLoan.tenure_months}}
+    onBack={()=>setPhase('form')}
+    onSubmitted={d=>setSuccess(d)}
+  />;
 
   const steps=[
     ['borrower','01','Borrower','Customer / Applicant'],
@@ -126,13 +112,13 @@ export function DealerNewLoanForm({ onBack }) {
   ];
 
   return <div className="dealerLoanPage">
-    <div className="dealerLoanTop"><div><button className="dealerBackBtn" onClick={onBack}>← Back to Dashboard</button><span className="dealerFormEyebrow">DEALER WORKSPACE</span><h1>New Loan Application</h1><p>Create/select customer, enter loan details, then submit once.</p></div><div className="dealerDraftBadge">Dealer Form</div></div>
+    <div className="dealerLoanTop"><div><button className="dealerBackBtn" onClick={onBack}>← Back to Dashboard</button><span className="dealerFormEyebrow">DEALER WORKSPACE</span><h1>New Loan Application</h1><p>Step 1: application banayein. Step 2: documents upload karein. Step 3: submit.</p></div><div className="dealerDraftBadge">Dealer Form</div></div>
 
     <div className="dealerStepBar">{steps.map(([key,no,label,sub])=><button key={key} className={'dealerStep'+(step===key?' active':'')+(steps.findIndex(x=>x[0]===step)>steps.findIndex(x=>x[0]===key)?' done':'')} onClick={()=>setStep(key)}><span>{no}</span><div><b>{label}</b><small>{sub}</small></div></button>)}</div>
 
     <div className="dealerLoanLayout">
       <div className="dealerLoanMain">
-        {step==='borrower'&&<><PersonFields value={borrower} setValue={setBorrower} title="Borrower / Customer / Applicant"/><div className="dealerFormCard"><div className="dealerFormCardHead"><div><span className="dealerFormEyebrow">KYC DOCUMENTS</span><h2>Photo & Documents</h2></div></div><div className="dealerPersonGrid"><label>Customer Photo *<input className="input" type="file" accept="image/*" capture="environment" onChange={e=>setCustomerPhoto(e.target.files?.[0]||null)} required/><small className="muted">Customer photo required</small></label><label className="dealerSpan2">Documents *<input className="input" type="file" multiple accept="image/*,.pdf" onChange={e=>{const files=Array.from(e.target.files||[]);setDocuments(files);setDocumentPreviews(files.map(f=>f.name));}} required/><small className="muted">KYC/other required documents upload karein</small>{documentPreviews.length>0&&<div className="muted" style={{marginTop:6}}>{documentPreviews.join(' • ')}</div>}</label></div></div></>}
+        {step==='borrower'&&<><PersonFields value={borrower} setValue={setBorrower} title="Borrower / Customer / Applicant"/></>}
         {step==='guarantor'&&<PersonFields value={guarantor} setValue={setGuarantor} title="Guaranter" relationLabel="Relation with Borrower"/>}
         {step==='coBorrower'&&<PersonFields value={coBorrower} setValue={setCoBorrower} title="Co-Borrower" relationLabel="Relation with Borrower" compact/>}
         {step==='loan'&&<LoanDetails vehicleLoan={vehicleLoan} setVehicle={setVehicle} loanType={loanType} setLoanType={setLoanType} loanMasters={loanMasters}/>}
@@ -140,7 +126,7 @@ export function DealerNewLoanForm({ onBack }) {
         {error&&<div className="error dealerError">{error}</div>}
         <div className="dealerFormFooter"><button className="btn" type="button" onClick={onBack}>Cancel</button><div className="dealerFooterRight">
           {step!=='loan'&&<button className="btn" type="button" onClick={()=>setStep(steps[steps.findIndex(x=>x[0]===step)+1][0])}>Continue →</button>}
-          {step==='loan'&&<button className="dealerSubmitBtn" type="button" disabled={saving} onClick={submit}>{saving?'Submitting…':'✓ Submit Loan Application'}</button>}
+          {step==='loan'&&<button className="dealerSubmitBtn" type="button" disabled={saving} onClick={saveApplication}>{saving?'Saving…':'Create Application →'}</button>}
         </div></div>
       </div>
 
@@ -152,7 +138,7 @@ export function DealerNewLoanForm({ onBack }) {
           <div className="dealerSummaryRow"><span>Loan Amount</span><b>₹ {(Number(vehicleLoan.loan_amount_requested)||0).toLocaleString('en-IN')}</b></div>
           <div className="dealerSummaryRow"><span>Tenure</span><b>{vehicleLoan.tenure_months ? `${vehicleLoan.tenure_months} Months` : '—'}</b></div>
         </div>
-        <div className="dealerSideCard dealerTip"><b>Important</b><p>Model Name, loan amount aur tenure submit ke saath CHFPL loan application mein linked honge.</p></div>
+        <div className="dealerSideCard dealerTip"><b>Important</b><p>Application pehle GRD me save hoti hai. Documents upload karke final Submit karte hi CHFPL me application dikhegi (documents na ho tab bhi).</p></div>
       </aside>
     </div>
   </div>;

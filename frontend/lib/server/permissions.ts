@@ -137,6 +137,7 @@ export function canWrite(a:any,p:string){
   if(a?.scope==="dealer"){
     if(p==="billing/pending-sales/create")return true;
     if(p==="dealer/submit-loan")return true;
+    if(p.startsWith("dealer/loan-draft"))return true;
     if(p==="dealer/delivery-challans" || p.startsWith("dealer/delivery-challans/"))return true;
     if(p==="dealer/repair-receipts")return true;
     if(p.startsWith("dealer/cash-book/"))return true;
