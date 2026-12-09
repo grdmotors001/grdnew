@@ -1,3 +1,4 @@
+import { chfplBridgeAuth } from "../../../lib/server/chfpl-bridge";
 import { salesmanMasterList, salesmanMasterWrite } from "../../../lib/server/salesman-master";
 import { hrSalaryOne, HR_SALARY_SELECT, HR_SALARY_SELECT_PLAIN } from "../../../lib/server/hr-salary";
 
@@ -932,9 +933,12 @@ const BATTERY_DEPS:any={ensureNotificationSchema,parseItems};
 const SALES_DEPS:any={ensureBatteryFitSchema,ensureBillingSalesSchema,ensureDispatchSchema,productLogo,ensureBatteryRegisterSchema,assertBatterySerialsAvailable,toggleBatteryRegisterForDelivery,genericWrite,defaultBank,rtoAddressText,upsertBillingCustomer};
 export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>}){
   try{
-    const {path=[]}=await params,p=path.join("/");
+    let {path=[]}=await params;let p=path.join("/");
     const b:any=await json(req);
-    const a=auth(req);
+    const bridge=chfplBridgeAuth(req,p);
+    if(bridge?.error)return bridge.error;
+    if(bridge){path=bridge.path;p=path.join("/");}
+    const a=bridge?bridge.a:auth(req);
     if(p==="health")return Response.json({status:"ok",backend:"node",python:false});
     if(!a)return Response.json({error:"Authentication required."},{status:401});
     await ensureSecuritySchema();
@@ -1011,6 +1015,22 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
     // Server-to-server master bridge for CHFPL. This endpoint intentionally
     // does not use the browser JWT because CHFPL authenticates with the
     // dedicated bridge secret.
+    // CHFPL "My Attendance": one employee's month, matched by mobile number (bridge secret already checked above).
+    if(p==="integration/employee-attendance"){
+      await ensureHRSchemas();
+      const u=new URL(req.url),mobile=String(u.searchParams.get("mobile")||"").replace(/\D/g,"").slice(-10);
+      if(mobile.length<10)return Response.json({success:true,linked:false,reason:"no_mobile"});
+      let month=String(u.searchParams.get("month")||"").trim();
+      if(!/^\d{4}-\d{2}$/.test(month))month=new Date(Date.now()+19800000).toISOString().slice(0,7);
+      const found=await pool.query("SELECT id,employee_code,name,department,designation,location,mobile,to_char(joining_date,'YYYY-MM-DD') AS joining_date FROM hr_employee WHERE active=true AND right(regexp_replace(COALESCE(mobile,''),'\\D','','g'),10)=$1 ORDER BY id LIMIT 2",[mobile]);
+      if(!found.rowCount)return Response.json({success:true,linked:false,reason:"not_found"});
+      if(found.rowCount>1)return Response.json({success:true,linked:false,reason:"ambiguous"});
+      const emp=found.rows[0];
+      const r=await pool.query("SELECT a.work_date,a.first_in,a.last_out,a.status,a.work_hours,a.overtime_hours,a.late_minutes,a.single_punch,a.punch_count,"+hrEarlySql("a")+" FROM hr_attendance a WHERE a.employee_id=$1 AND to_char(a.work_date,'YYYY-MM')=$2 ORDER BY a.work_date ASC",[emp.id,month]);
+      const wo=await pool.query("SELECT department,days FROM hr_weekly_off ORDER BY department");
+      const hol=await pool.query("SELECT to_char(holiday_date,'YYYY-MM-DD') AS holiday_date,name,location FROM hr_holiday WHERE to_char(holiday_date,'YYYY-MM')=$1 ORDER BY holiday_date",[month]);
+      return Response.json({success:true,linked:true,month,today:new Date(Date.now()+19800000).toISOString().slice(0,10),employee:emp,attendance:r.rows,off:{weekly_off:wo.rows,holidays:hol.rows}});
+    }
     if(p==="integration/masters"){
       const bridgeSecret=String(process.env.GRD_BRIDGE_SECRET||process.env.CHFPL_GRD_BRIDGE_SECRET||"").trim();
       const supplied=String(req.headers.get("x-grd-bridge-secret")||"").trim();
@@ -1663,9 +1683,12 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
 
 export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}>}){
   try{
-    const {path=[]}=await params,p=path.join("/");
+    let {path=[]}=await params;let p=path.join("/");
     if(p==="health")return Response.json({status:"ok",backend:"node",python:false});
     const b:any=await json(req);
+    const bridge=chfplBridgeAuth(req,p);
+    if(bridge?.error)return bridge.error;
+    if(bridge){path=bridge.path;p=path.join("/");}
 
     // CHFPL -> GRD status webhook is server-to-server. Check the bridge
     // secret before JWT auth so CHFPL does not need a browser/session token.
@@ -1689,7 +1712,7 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
     }
     {const x=await loanWebhookPost(req,path,b);if(x)return x;}
 
-    const a=auth(req);if(!a)return Response.json({error:"Authentication required."},{status:401});
+    const a=bridge?bridge.a:auth(req);if(!a)return Response.json({error:"Authentication required."},{status:401});
     await ensureSecuritySchema();
     // Punch In/Out: har staff apna hi punch karta hai (employee login ke paas koi module right nahi hota); handler khud staff + outlet + radius check karta hai.
     // Staff apna punch, apna profile aur apna password khud badal sakta hai (handler khud staff + apna hi record check karta hai).
