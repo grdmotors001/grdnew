@@ -100,7 +100,6 @@ export const SHOWROOM_SECTIONS = [
   ]},
   { label: 'Old Rickshaw Sale', items: [
     ['old-rickshaw', 'Old Rickshaw Sale'],
-    ['sp-register', 'SP Register & Challan Register'],
   ]},
   { label: 'Ledger', items: [
     ['ledger', 'Ledger'],
@@ -171,7 +170,6 @@ export const NAV_GROUPS = {
   ],
   Inventory: [
     ['old-rickshaw-inventory', 'Old Rickshaw Inventory'],
-    ['sp-register', 'SP Register & Challan Register'],
     ['chfpl-repo-vehicles', 'CHFPL Repo Vehicles'],
     ['closing-stock-premises', 'Closing Stock - Premises'], ['closing-stock-dealers', 'Closing Stock - Dealers'], ['closing-stock-battery-dealers', 'Battery Stock - Dealers'], ['activity-log', 'Activity Log'],
     ['closing-stock-raw', 'Closing Stock - Raw Material'], ['stock-ledger-premises', 'Stock Ledger - Premises'],
