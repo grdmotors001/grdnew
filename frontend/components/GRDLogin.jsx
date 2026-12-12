@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import Captcha from './Captcha';
 import { post, setToken, setPortalKind } from '../lib/api';
 
 const SocialIcon = {
@@ -59,9 +60,12 @@ export function GRDLogin({ onLogin }) {
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  const captchaRef = useRef(null);
+
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    if (!captchaRef.current?.validate()) { setError('Captcha galat hai. Naye captcha ka sahi answer daalein.'); return; }
     setBusy(true);
     try {
       // One login entry point. The server auto-detects Admin/Staff/Salesman
@@ -85,6 +89,7 @@ export function GRDLogin({ onLogin }) {
       }
     } catch (e) {
       setError(e.message || 'Login failed');
+      captchaRef.current?.refresh();
     } finally {
       setBusy(false);
     }
@@ -263,6 +268,8 @@ export function GRDLogin({ onLogin }) {
         .footBadge{display:flex;align-items:center;gap:9px;color:#fff;font-size:12px;font-weight:800}
         .footBadge .bi{width:28px;height:28px;border-radius:8px;background:#ffffff1f;display:grid;place-items:center}
 
+        @media(min-width:801px){.loginCard{top:86px;max-height:calc(100vh - 232px);overflow-y:auto}}
+        @media(min-width:801px) and (max-height:900px){.footer{height:70px}.hero{bottom:70px}.loginCard{top:80px;max-height:calc(100vh - 158px);padding:14px 26px}.sub,.divider,.help,.secure{display:none}.title{margin:8px 0;font-size:23px}.input{height:40px}.field{margin-top:8px}.loginBtn{height:44px;margin-top:8px}.tab{height:36px}}
         @media(max-width:1200px){.badgeRow{display:none}.features{gap:16px}.feature{width:82px}}
         @media(max-width:1050px){.heroText h1{font-size:44px}.tomorrow{left:40%;font-size:30px}.vehicles{transform:scale(.8);transform-origin:left bottom}.loginCard{right:3%;width:38vw;min-width:360px}.navLinks{gap:20px}}
         @media(max-width:900px){.features{display:none}}
@@ -346,6 +353,7 @@ export function GRDLogin({ onLogin }) {
           {error && <div className="error">{error}</div>}
           <div className="field"><label>Username / Mobile / Dealer ID</label><div className="wrap"><span className="icon">👤</span><input className="input" value={userid} onChange={e=>setUserid(e.target.value)} autoFocus required placeholder="Enter username, mobile number or Dealer ID"/></div></div>
           <div className="field"><label>Password</label><div className="wrap"><span className="icon">🔐</span><input className="input" type={showPassword?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Enter password"/><button type="button" className="eye" onClick={()=>setShowPassword(v=>!v)}>{showPassword?'◉':'◌'}</button></div></div>
+          <Captcha ref={captchaRef} />
           <div className="forgot"><button type="button">Forgot Password?</button></div>
           <button type="button" className="tab" style={{width:'100%',marginBottom:9}} onClick={() => { setError(''); setOtpInfo(''); setStep('otpmobile'); }}>📲 Employee? OTP se login</button>
           <button className="loginBtn" disabled={busy}>{busy?'Checking…':'→ Login'}</button>
