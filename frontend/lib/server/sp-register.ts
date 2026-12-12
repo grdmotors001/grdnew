@@ -435,6 +435,19 @@ export async function vehicleHistory(req: Request) {
   });
 }
 
+// ---------- Old Rickshaw Inventory ke liye: har gaadi ka latest challan no. + date ----------
+export async function latestChallans() {
+  await ensureSpRegisterSchema();
+  const r = await pool.query(
+    `SELECT DISTINCT ON (vehicle_key) vehicle_key, challan_no, challan_date, sp_no, dealer_name
+       FROM sp_register
+      WHERE vehicle_key <> '' AND challan_no <> '' AND sale_type NOT IN ('CANCELLED','RETURN')
+      ORDER BY vehicle_key, challan_date DESC NULLS LAST, seq DESC`);
+  const map: Record<string, any> = {};
+  for (const x of r.rows) map[x.vehicle_key] = { challan_no: x.challan_no, challan_date: x.challan_date, sp_no: x.sp_no, dealer_name: x.dealer_name };
+  return Response.json({ challans: map });
+}
+
 export function spRegisterErr(e: any) {
   console.error("[sp-register]", e);
   return Response.json({ error: e?.message || "SP Register error" }, { status: 500 });
