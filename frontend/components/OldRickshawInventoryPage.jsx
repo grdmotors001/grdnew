@@ -4,10 +4,13 @@ import { useEffect, useState } from 'react';
 import { get, post } from '../lib/api';
 import { ErrorBanner, Field, EmptyState } from './ui';
 import { formatDate } from '../lib/date';
+import { HistoryImportModal, ReviewListModal, isAdminUser } from './OldRickshawHistoryImport';
 
 const today=()=>new Date().toISOString().slice(0,10);
 
 export function OldRickshawInventoryPage({user}={}){
+  const admin=isAdminUser(user);
+  const [importOpen,setImportOpen]=useState(false),[reviewOpen,setReviewOpen]=useState(false);
   const [data,setData]=useState({rows:[],summary:{all:0,hold:0,available:0,sold:0},dealers:[]});
   const [filter,setFilter]=useState('all'),[search,setSearch]=useState('');
   const [saleRow,setSaleRow]=useState(null),[sale,setSale]=useState({});
@@ -71,7 +74,7 @@ export function OldRickshawInventoryPage({user}={}){
     <div className="card" style={{marginBottom:12}}>
       <div className="actions" style={{justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}>
         <div><h2 style={{margin:'0 0 4px'}}>Old Rickshaw Inventory</h2><div className="muted">CHFPL Repo / Seized Old Rickshaw — Hold, Available for Sale aur Sold stock.</div></div>
-        <div className="actions"><input className="input" style={{maxWidth:260}} placeholder="Search vehicle / battery / dealer…" value={search} onChange={e=>setSearch(e.target.value)}/><button className="btn" onClick={()=>syncChfpl(true)}>↻ Sync from CHFPL</button></div>
+        <div className="actions"><input className="input" style={{maxWidth:260}} placeholder="Search vehicle / battery / dealer…" value={search} onChange={e=>setSearch(e.target.value)}/><button className="btn" onClick={()=>syncChfpl(true)}>↻ Sync from CHFPL</button><button className="btn" onClick={()=>setReviewOpen(true)}>Review List</button>{admin&&<button className="btn primary" onClick={()=>setImportOpen(true)}>⬆ Import History</button>}</div>
       </div>
       <div className="actions" style={{marginTop:12,flexWrap:'wrap'}}>
         {[
@@ -111,6 +114,8 @@ export function OldRickshawInventoryPage({user}={}){
     </table></div></div>}
     </>
 
+    {importOpen&&admin&&<HistoryImportModal onClose={()=>setImportOpen(false)} onDone={(r)=>{setImportOpen(false);setNotice('Import ho gaya: '+(r.stats?.inserted||0)+' nayi + '+(r.stats?.updated||0)+' purani gaadi Sold, '+(r.stats?.review_total||0)+' Review list me.');load()}}/>}
+    {reviewOpen&&<ReviewListModal onClose={()=>setReviewOpen(false)}/>}
     {saleRow&&<div className="modal"><form className="modalbox" onSubmit={saveSale}>
       <h2>Create Old Rickshaw Sale</h2><ErrorBanner message={error}/>
       <div className="muted" style={{marginBottom:8}}>Sale pehle Pending Sales me jayegi. Approval ke baad hi Sold hogi.</div>
