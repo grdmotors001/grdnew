@@ -421,6 +421,42 @@ async function applyRepoVehicles(list:any[],b:any,opts:any={}):Promise<any[]>{
       }
       return results;
 }
+async function applyRepoSales(list:any[]):Promise<any[]>{
+  const results:any[]=[];
+  for(const v of list){
+    const ref=String(v.id??v.source_ref??"").trim(),vehicleNo=String(v.vehicle_no||"").trim().toUpperCase(),s=v.sale||{};
+    if(!ref){results.push({ok:false,error:"id chahiye."});continue;}
+    const customer=String(s.customer_name||"").trim(),amount=num(s.sale_amount),loan=num(s.loan_amount);
+    const saleDate=ymd(s.sale_date)||null,ledger=String(s.ledger_no||"").trim(),doNo=String(s.do_number||"").trim();
+    const balance=amount>0?Math.max(0,amount-loan):0;
+    const client=await pool.connect();
+    try{
+      await client.query("BEGIN");
+      let cur=(await client.query("SELECT * FROM old_rickshaw_inventory WHERE source='CHFPL' AND source_ref=$1 ORDER BY id LIMIT 1 FOR UPDATE",[ref])).rows[0];
+      // purani entry bina ref ke: sirf asli registration no. par match ("NA" / "WITHOUT" par kabhi nahi)
+      if(!cur&&/^[A-Z]{2}\d/.test(vehicleNo))cur=(await client.query("SELECT * FROM old_rickshaw_inventory WHERE upper(trim(vehicle_no))=$1 AND coalesce(source_ref,'')='' AND status<>'sold' ORDER BY id DESC LIMIT 1 FOR UPDATE",[vehicleNo])).rows[0];
+      if(cur&&cur.status==="available")throw new Error("Gaadi Available for Sale stock me hai — sale GRD se karein.");
+      if(cur&&cur.status==="sold"){
+        await client.query("UPDATE old_rickshaw_inventory SET customer_name=COALESCE(NULLIF(customer_name,''),NULLIF($1,'')),sale_date=COALESCE(sale_date,$2::date),sale_amount=CASE WHEN coalesce(sale_amount,0)=0 THEN $3 ELSE sale_amount END,loan_amount=CASE WHEN coalesce(loan_amount,0)=0 THEN $4 ELSE loan_amount END,balance_amount=CASE WHEN coalesce(balance_amount,0)=0 THEN $5 ELSE balance_amount END,ledger_no=COALESCE(NULLIF(ledger_no,''),NULLIF($6,'')),do_number=COALESCE(NULLIF(do_number,''),NULLIF($7,'')),updated_at=now() WHERE id=$8",[customer,saleDate,amount,loan,balance,ledger,doNo,cur.id]);
+      }else{
+        if(cur?.old_rickshaw_id){
+          const ps=await client.query("SELECT id FROM grd_billing_sale WHERE old_rickshaw_id=$1 AND status IN ('PENDING','APPROVED') LIMIT 1",[cur.old_rickshaw_id]);
+          if(ps.rowCount)throw new Error("Is gaadi par Pending Sale chal rahi hai.");
+          await client.query("UPDATE old_rickshaw SET status='sold' WHERE id=$1",[cur.old_rickshaw_id]);
+        }
+        let id=cur?.id;
+        if(!id){
+          const dealer=await resolveRepoDealer(v);
+          id=(await client.query("INSERT INTO old_rickshaw_inventory(vehicle_no,model_name,colour,repo_date,dealer_id,dealer_name,source,source_ref) VALUES($1,$2,$3,$4::date,$5,$6,'CHFPL',$7) RETURNING id",[vehicleNo||ref,v.model_name||null,v.colour||null,ymd(v.repo_date)||null,dealer.id,dealer.name,ref])).rows[0].id;
+        }
+        await client.query("UPDATE old_rickshaw_inventory SET status='sold',available_for_sale=false,customer_name=$1,sale_date=$2::date,sale_amount=$3,loan_amount=$4,balance_amount=$5,ledger_no=$6,do_number=$7,source_ref=$8,chfpl_sale_synced=true,chfpl_sale_sync_error=NULL,updated_at=now() WHERE id=$9",[customer,saleDate,amount,loan,balance,ledger,doNo,ref,id]);
+      }
+      await client.query("COMMIT");results.push({ok:true,source_ref:ref});
+    }catch(e:any){await client.query("ROLLBACK");results.push({ok:false,source_ref:ref,error:e?.message||"failed"});}
+    finally{client.release()}
+  }
+  return results;
+}
 async function ensureCreditDebitSchema(){
   await pool.query(`CREATE TABLE IF NOT EXISTS credit_note (id bigserial PRIMARY KEY,date date NOT NULL DEFAULT CURRENT_DATE,credit_note_no text,tax_invoice_id integer,delivery_challan_id integer,original_bill_no text,dealer_name text,buyer_name text,chassis_no text,taxable_amount numeric NOT NULL DEFAULT 0,tax_amount numeric NOT NULL DEFAULT 0,total_amount numeric NOT NULL DEFAULT 0,reason text,remarks text,created_at timestamptz NOT NULL DEFAULT now())`);
   await pool.query(`CREATE TABLE IF NOT EXISTS debit_note (id bigserial PRIMARY KEY,date date NOT NULL DEFAULT CURRENT_DATE,debit_note_no text,party_name text,party_gst_no text,party_state_code text,original_bill_no text,reason text,remarks text,taxable_amount numeric NOT NULL DEFAULT 0,tax_amount numeric NOT NULL DEFAULT 0,total_amount numeric NOT NULL DEFAULT 0,items jsonb NOT NULL DEFAULT '[]'::jsonb,created_at timestamptz NOT NULL DEFAULT now())`);
@@ -1698,6 +1734,17 @@ export async function POST(req:Request,{params}:{params:Promise<{path?:string[]}
     //  resale_status: SEIZED | AVAILABLE_FOR_SALE | SOLD   (status bhi chalega)
     //  parked dealer: grd_dealer_id / dealer_id / dealer_code / dealer_name  (ya dealer_master:{dealer_name,dealer_code}); khali = GRD Factory
     //  event:"deleted" -> hold wali entry hata di jaati hai (available/sold ko nahi chhedta)
+    // CHFPL repo sheet import -> sale detail. Body: {vehicles:[{id,vehicle_no,...,sale:{...}}]}
+    // New / HOLD vehicle -> sold. Already sold -> only blank fields are filled. No challan / voucher / accounting entry is made.
+    if(p==="repo-sale-webhook"){
+      const expected=String(process.env.CHFPL_GRD_BRIDGE_SECRET||"").trim();
+      const supplied=String(req.headers.get("x-grd-bridge-secret")||"").trim();
+      if(!expected||!supplied||supplied!==expected)return Response.json({success:false,error:"Invalid CHFPL bridge secret."},{status:401});
+      await ensureOldRickshawLegacySchema();await ensureOldRickshawInventorySchema();await ensureBillingSalesSchema();
+      await pool.query("ALTER TABLE old_rickshaw_inventory ADD COLUMN IF NOT EXISTS colour text");
+      const results=await applyRepoSales(Array.isArray(b.vehicles)?b.vehicles:[]);
+      return Response.json({success:results.every(x=>x.ok),results});
+    }
     if(p==="repo-vehicle-webhook"){
       const expected=String(process.env.CHFPL_GRD_BRIDGE_SECRET||"").trim();
       const supplied=String(req.headers.get("x-grd-bridge-secret")||"").trim();
