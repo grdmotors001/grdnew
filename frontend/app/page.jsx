@@ -19,6 +19,7 @@ import { ChallanShiftPage } from '../components/ChallanShiftPage';
 import { TaxInvoicePage } from '../components/TaxInvoicePage';
 import { CreditNotePage } from '../components/CreditNotePage';
 import { PurchaseBillPage } from '../components/PurchaseBillPage';
+import { SpRegisterPage } from '../components/SpRegisterPage';
 import { OldRickshawPage, BatterySwapVoucherPage, BatteryWithdrawalPage, BatteryDeliveryChallanPage, BatteryAdditionPage, BatteryFitPage, JournalStockPage } from '../components/MinorVoucherPages';
 import { ExpensePaymentVoucherPage } from '../components/ExpensePaymentVoucherPage';
 import { CashierVouchersPage } from '../components/CashierVouchersPage';
@@ -138,6 +139,7 @@ const CUSTOM_PAGES = {
   'old-rickshaw-challan': () => <OldRickshawChallanVoucherPage />,
   'seized-stock': () => <SeizedStockPage scope="factory" />,
   'old-rickshaw-inventory': () => <OldRickshawInventoryPage />,
+  'sp-register': (ctx) => <SpRegisterPage user={ctx.user} />,
   'closing-stock-premises': () => <ClosingStockPremisesPage />,
   'closing-stock-dealers': () => <ClosingStockDealersPage />,
   'closing-stock-battery-dealers': () => <ClosingStockBatteryDealersPage />,
