@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { get, post, put, del, getToken } from '../lib/api';
 import { STATE_NAMES, stateCodeFor } from '../lib/states';
 import { Field, ErrorBanner, EmptyState, useAsyncAction } from './ui';
+import DealerMerge from './DealerMerge';
 
 // Re-encodes the chosen image as a JPEG in the browser before upload, so the
 // bytes saved on the server always match the .jpg extension that the
@@ -146,6 +147,7 @@ export function DealerPage() {
       <div className="actions" style={{ marginBottom: 14 }}>
         <div className="actions"><input className="input" placeholder="Search dealer name, code, mobile, salesman…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 320 }} />{search && <button className="btn" onClick={() => setSearch('')}>Clear</button>}<button className="btn primary" onClick={openNew}>+ Add Dealer</button></div>
       </div>
+      <DealerMerge dealers={dealers} onDone={load} />
       <ErrorBanner message={!open ? error : ''} />
       {dealers.length === 0 ? <EmptyState /> : filteredDealers.length === 0 ? <EmptyState text="No dealers match your search." /> : (
         <div className="tablewrap">
