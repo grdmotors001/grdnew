@@ -975,6 +975,17 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
     if(bridge?.error)return bridge.error;
     if(bridge){path=bridge.path;p=path.join("/");}
     const a=bridge?bridge.a:auth(req);
+    // CHFPL server-to-server: checked by bridge secret, so it must run before the login check below.
+    if(p==="integration/masters"){
+      const bridgeSecret=String(process.env.GRD_BRIDGE_SECRET||process.env.CHFPL_GRD_BRIDGE_SECRET||"").trim();
+      const supplied=String(req.headers.get("x-grd-bridge-secret")||"").trim();
+      if(!bridgeSecret || !supplied || supplied!==bridgeSecret){
+        return Response.json({success:false,error:"Invalid GRD bridge secret."},{status:401});
+      }
+      const dealers=await pool.query("SELECT id,code,name,mobile,state_code FROM dealer WHERE COALESCE(blocked,false)=false ORDER BY name,id");
+      const models=await pool.query("SELECT id,name,code FROM product WHERE COALESCE(fro,'')<>'R' AND COALESCE(name,'')<>'' ORDER BY name,id");
+      return Response.json({success:true,dealers:dealers.rows,models:models.rows});
+    }
     if(p==="health")return Response.json({status:"ok",backend:"node",python:false});
     if(!a)return Response.json({error:"Authentication required."},{status:401});
     await ensureSecuritySchema();
@@ -1066,16 +1077,6 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
       const wo=await pool.query("SELECT department,days FROM hr_weekly_off ORDER BY department");
       const hol=await pool.query("SELECT to_char(holiday_date,'YYYY-MM-DD') AS holiday_date,name,location FROM hr_holiday WHERE to_char(holiday_date,'YYYY-MM')=$1 ORDER BY holiday_date",[month]);
       return Response.json({success:true,linked:true,month,today:new Date(Date.now()+19800000).toISOString().slice(0,10),employee:emp,attendance:r.rows,off:{weekly_off:wo.rows,holidays:hol.rows}});
-    }
-    if(p==="integration/masters"){
-      const bridgeSecret=String(process.env.GRD_BRIDGE_SECRET||process.env.CHFPL_GRD_BRIDGE_SECRET||"").trim();
-      const supplied=String(req.headers.get("x-grd-bridge-secret")||"").trim();
-      if(!bridgeSecret || !supplied || supplied!==bridgeSecret){
-        return Response.json({success:false,error:"Invalid GRD bridge secret."},{status:401});
-      }
-      const dealers=await pool.query("SELECT id,code,name,mobile,state_code FROM dealer WHERE COALESCE(blocked,false)=false ORDER BY name,id");
-      const models=await pool.query("SELECT id,name,code FROM product WHERE COALESCE(fro,'')<>'R' AND COALESCE(name,'')<>'' ORDER BY name,id");
-      return Response.json({success:true,dealers:dealers.rows,models:models.rows});
     }
     if(p==="notifications"){
       await ensureNotificationSchema(); await ensureBatteryFitSchema(); await ensureDealerCashSchema();
