@@ -984,7 +984,8 @@ export async function GET(req:Request,{params}:{params:Promise<{path?:string[]}>
       }
       const dealers=await pool.query("SELECT id,code,name,mobile,state_code FROM dealer WHERE COALESCE(blocked,false)=false ORDER BY name,id");
       const models=await pool.query("SELECT id,name,code FROM product WHERE COALESCE(fro,'')<>'R' AND COALESCE(name,'')<>'' ORDER BY name,id");
-      return Response.json({success:true,dealers:dealers.rows,models:models.rows});
+      const financers=await pool.query("SELECT s.id,s.name FROM simple_master s WHERE kind='financer' AND COALESCE(to_jsonb(s)->>'inactive','false')<>'true' AND COALESCE(btrim(name),'')<>'' ORDER BY name,id");
+      return Response.json({success:true,dealers:dealers.rows,models:models.rows,financers:financers.rows});
     }
     if(p==="health")return Response.json({status:"ok",backend:"node",python:false});
     if(!a)return Response.json({error:"Authentication required."},{status:401});
