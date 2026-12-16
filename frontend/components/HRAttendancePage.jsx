@@ -448,7 +448,8 @@ export function HRAttendancePage() {
           <div className="actions" style={{marginTop:12,display:'flex',gap:8}}>
             <button className="btn primary" disabled={busy} onClick={()=>saveSlip(false)}>{busy?'Saving…':'Save'}</button>
             <button className="btn" onClick={printSlip}>Print</button>
-            <button className="btn" onClick={shareSlipWhatsApp} title="Slip ki PDF banakar WhatsApp par bhejein">📤 Share (WhatsApp)</button>
+            <button className="btn" onClick={()=>shareSlipWhatsApp('pdf')} title="Slip ki PDF banakar WhatsApp par bhejein">📤 Share PDF (WhatsApp)</button>
+            <button className="btn" onClick={()=>shareSlipWhatsApp('jpg')} title="Slip ki JPEG image WhatsApp par bhejein (bina kisi text ke)">🖼️ Share JPEG (WhatsApp)</button>
             {slipMsg&&<span className="muted" style={{marginLeft:8}}>{slipMsg}</span>}
           </div>
     </>; };
@@ -528,7 +529,7 @@ export function HRAttendancePage() {
       setSalaries(r.salaries||[]); if(r.salary) openSlip(r.salary); setNotice('Slip save ho gayi.');
     } catch(err){ setError(err.message); } finally{ setBusy(false); }
   };
-  const shareSlipWhatsApp=async()=>{
+  const shareSlipWhatsApp=async(kind='pdf')=>{
     setSlipMsg('');
     try{
       const m=slipMath(slip,{...slipForm,...slipCtxOf(slip)});
@@ -549,16 +550,17 @@ export function HRAttendancePage() {
         ['PL Loan (if any)',money(slipForm.pl_loan),'-','-'],
       ];
       const canvas=drawSlipCanvas({rows,name:slip.employee_name,monthTitle:slipMonthTitle(slip.salary_month),payDate:monthEnd(slip.salary_month),net:money(m.net),releaseDate:dmy(slipForm.paid_on)||'-',issuedBy:String(issuedBy||'-'),issueDate});
-      const blob=await canvasToPdfBlob(canvas);
-      const fname='Salary-Slip-'+String(slip.employee_name||'employee').replace(/[^A-Za-z0-9]+/g,'-')+'-'+slip.salary_month+'.pdf';
-      const file=new File([blob],fname,{type:'application/pdf'});
-      // Sirf PDF jayegi: koi text/title/Namaste message nahi.
+      const isJpg=kind==='jpg';
+      const blob=isJpg?await new Promise((res,rej)=>canvas.toBlob(x=>x?res(x):rej(new Error('JPEG banane me dikkat aayi')),'image/jpeg',0.95)):await canvasToPdfBlob(canvas);
+      const fname='Salary-Slip-'+String(slip.employee_name||'employee').replace(/[^A-Za-z0-9]+/g,'-')+'-'+slip.salary_month+(isJpg?'.jpg':'.pdf');
+      const file=new File([blob],fname,{type:isJpg?'image/jpeg':'application/pdf'});
+      // Sirf file jayegi (PDF ya JPEG): koi text/title/Namaste message nahi.
       if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); return; }
-      // Computer par seedha file attach nahi ho sakti: PDF download hogi aur employee ki WhatsApp chat khulegi, wahan Attach se bhej dein.
+      // Computer par seedha file attach nahi ho sakti: file download hogi aur employee ki WhatsApp chat khulegi, wahan Attach se bhej dein.
       const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download=fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),10000);
       const mob=String(empById(slip.employee_id).mobile||'').replace(/\D/g,'').slice(-10);
       window.open('https://wa.me/'+(mob?'91'+mob:''),'_blank');
-      setSlipMsg('PDF downloaded. Attach (📎) this PDF in the WhatsApp chat to send it.');
+      setSlipMsg((isJpg?'JPEG':'PDF')+' downloaded. Attach (📎) this '+(isJpg?'image':'PDF')+' in the WhatsApp chat to send it.');
     }catch(e){ if(e&&e.name==='AbortError')return; setSlipMsg('Could not share on WhatsApp: '+(e.message||e)); }
   };
   const printSlip=()=>{
