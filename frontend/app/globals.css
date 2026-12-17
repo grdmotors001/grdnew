@@ -834,3 +834,10 @@ th[data-sortable][data-sort="desc"]::after{content:" \25BC";opacity:1}
 .docAspectRow{display:flex;gap:6px}
 .docAspect{font-size:11px;padding:5px 10px}.docAspect.on{background:var(--accent);color:#fff}
 .docCropFoot{display:flex;gap:8px;justify-content:flex-end;padding:0 12px 12px;flex-wrap:wrap}
+
+/* Sidebar hover mode (slim sidebar that opens on mouse-over) */
+.sidebarHoverBtn{background:transparent;border:1px solid #ffffff73;color:#fff;border-radius:8px;padding:4px 7px;font-size:12px;line-height:1.2;white-space:nowrap;cursor:pointer}
+.sidebarHoverBtn:hover{background:#ffffff1a}
+.sidebarHoverBtn.iconOnly{display:block;margin:0 auto 8px;padding:2px 8px;font-size:13px}
+.sidebar.hovering{z-index:200;box-shadow:14px 0 36px #0005}
+@media(max-width:700px){.sidebarHoverBtn{display:none !important}}

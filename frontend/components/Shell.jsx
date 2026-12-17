@@ -83,6 +83,10 @@ function NavItem({ icon: Icon, label, active, collapsed, onClick }) {
 
 export function Shell({ active, setActive, user, onLogout, children, employeeMode = false }) {
   const [collapsed, setCollapsed] = useState(false);
+  // Hover mode: sidebar stays slim and opens while the mouse is over it.
+  const [hoverMode, setHoverMode] = useState(false);
+  const [hovering, setHovering] = useState(false);
+  const mini = collapsed && !(hoverMode && hovering);
   const { themeId, changeTheme } = useTheme();
   const [showPalette, setShowPalette] = useState(false);
   const [pendingTheme, setPendingTheme] = useState(themeId);
@@ -208,7 +212,7 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
     else if (a === 'profile') openProfile();
   }, []);
 
-  const selectMenu = (key) => { setActive(key); setMobileMenu(false); setCollapsed(false); setQuickOpen(false); };
+  const selectMenu = (key) => { setActive(key); setMobileMenu(false); if (!hoverMode) setCollapsed(false); setQuickOpen(false); };
 
   const selectTheme = (id) => setPendingTheme(id);
   const applySelectedTheme = () => { changeTheme(pendingTheme); setShowPalette(false); };
@@ -217,12 +221,21 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
   useEffect(() => {
     const saved = window.localStorage.getItem('ebill_sidebar_collapsed');
     if (saved === '1') setCollapsed(true);
+    if (window.localStorage.getItem('ebill_sidebar_hover') === '1') setHoverMode(true);
   }, []);
   const toggleCollapsed = () => {
     setCollapsed((c) => {
       window.localStorage.setItem('ebill_sidebar_collapsed', !c ? '1' : '0');
       return !c;
     });
+  };
+
+  const toggleHover = () => {
+    const next = !hoverMode;
+    setHoverMode(next);
+    setHovering(false);
+    try { window.localStorage.setItem('ebill_sidebar_hover', next ? '1' : '0'); } catch {}
+    if (next !== collapsed) toggleCollapsed();
   };
 
   const initial = (user?.username || '?').charAt(0).toUpperCase();
@@ -294,12 +307,12 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
       <div className="mobileAdminTop">{!employeeMode && <button onClick={() => setMobileMenu(true)} aria-label="Open menu">☰</button>}<div><strong>G.R.D. MOTORS</strong><small>eBill Management System</small></div></div>
       {mobileMenu && <button className="mobileMenuBackdrop" aria-label="Close menu" onClick={() => setMobileMenu(false)} />}
       {profileOpen && <div className="modal"><div className="modalbox profileBox" style={{maxWidth:760}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><h2>My Staff Profile</h2><p className="muted">Profile and monthly attendance in one place.</p></div><button type="button" className="btn" onClick={()=>setProfileOpen(false)}>Close</button></div><div className="card" style={{marginTop:14}}><div style={{display:'flex',gap:16,alignItems:'center',flexWrap:'wrap'}}>{myAttendance?.employee?.photo_url ? <img src={myAttendance.employee.photo_url} alt="Staff" style={{width:76,height:76,borderRadius:18,objectFit:'cover',border:'1px solid var(--border)'}}/> : <div className="sidebarAvatar" style={{width:76,height:76,fontSize:28}}>{initial}</div>}<div><h3 style={{margin:0}}>{myAttendance?.employee?.name || user?.username}</h3><div className="muted">{myAttendance?.employee?.designation || user?.department || 'Staff'} · {myAttendance?.employee?.employee_code || 'Employee'}</div><div style={{marginTop:6}}>Date of Joining: <strong>{myAttendance?.employee?.joining_date || 'Not added'}</strong></div></div></div></div>{myAttendance?.employee ? <><div className="formgrid" style={{marginTop:14}}><Field label="Mobile No." value={myAttendance.employee.mobile||user?.mobile||'-'} onChange={()=>{}} disabled /><Field label="Department" value={myAttendance.employee.department||'-'} onChange={()=>{}} disabled /><Field label="Designation" value={myAttendance.employee.designation||'-'} onChange={()=>{}} disabled /><Field label="Date of Joining" value={myAttendance.employee.joining_date||'-'} onChange={()=>{}} disabled /></div><div className="toolbar" style={{marginTop:16}}><div className="field"><label>Attendance Month</label><input type="month" value={attendanceMonth} onChange={async e=>{const m=e.target.value;setAttendanceMonth(m);setAttendanceLoading(true);try{setMyAttendance(await get('/hr/me?month='+m))}catch(err){}finally{setAttendanceLoading(false)}}}/></div></div><div className="formgrid" style={{marginTop:8}}>{[['Present','Present'],['Late','Late'],['Overtime','OT'],['Absent','Absent']].map(([label,key])=>{const a=myAttendance.attendance||[];const val=key==='Present'?a.filter(x=>x.status==='Present').length:key==='Late'?a.filter(x=>Number(x.late_minutes||0)>0).length:key==='OT'?a.reduce((s,x)=>s+Number(x.overtime_hours||0),0).toFixed(2):a.filter(x=>x.status==='Absent').length;return <div className="card" key={key}><div className="muted">{label}</div><strong style={{fontSize:22}}>{val}</strong></div>})}</div><div className="card tableWrap" style={{marginTop:14}}><table className="table reportTable"><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Status</th><th>Late</th><th>OT</th></tr></thead><tbody>{(myAttendance.attendance||[]).map(x=><tr key={x.work_date}><td>{x.work_date}</td><td>{x.first_in||'-'}</td><td>{x.last_out||'-'}</td><td>{x.status}</td><td>{Number(x.late_minutes||0)} min</td><td>{Number(x.overtime_hours||0).toFixed(2)} hr</td></tr>)}</tbody></table></div></> : <div className="error" style={{marginTop:14}}>{myAttendance?.message || 'HR profile not linked yet.'}</div>}<div className="actions" style={{marginTop:18}}><button type="button" className="btn danger" onClick={()=>{setProfileOpen(false);onLogout();}}>Log Out</button><button type="button" className="btn" onClick={()=>setProfileOpen(false)}>Close</button></div></div></div>}
-      <aside className={'sidebar' + (collapsed ? ' collapsed' : '') + (mobileMenu ? ' mobile-open' : '')}>
+      <aside onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)} className={'sidebar' + (mini ? ' collapsed' : '') + (hoverMode && hovering ? ' hovering' : '') + (mobileMenu ? ' mobile-open' : '')}>
         <div className="brand">
-          {collapsed
+          {mini
             ? <div className="brandMark"><Car size={24} strokeWidth={2.4} /></div>
             : <div className="brandLogo"><img src="/grd-logo.png" alt="G.R.D. Motors" /></div>}
-          {!collapsed && (
+          {!mini && (
             <div className="brandActions">
               <div className="themePaletteWrap">
                 <button className="themeColorButton" onClick={() => setShowPalette(v => !v)} title="Themes" aria-label="Open themes"><Palette size={14}/></button>
@@ -315,13 +328,14 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
 />)}
                 </div>}
               </div>
+              <button className="sidebarHoverBtn" onClick={toggleHover} aria-pressed={hoverMode} title={hoverMode ? 'Turn off hover mode' : 'Hover mode: mouse le jaane par sidebar khulega'}>{hoverMode ? '◉' : '○'} Hover</button>
               <button className="sidebarToggle" onClick={toggleCollapsed} title="Collapse">
                 <ChevronLeft size={15} />
               </button>
             </div>
           )}
         </div>
-        {collapsed && (
+        {mini && (
           <>
             <div className="themePaletteWrap">
               <button className="themeColorButton" onClick={() => setShowPalette(v => !v)} title="Themes" aria-label="Open themes"><Palette size={14}/></button>
@@ -337,22 +351,23 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
 />)}
               </div>}
             </div>
+            <button className="sidebarHoverBtn iconOnly" onClick={toggleHover} aria-pressed={hoverMode} title={hoverMode ? 'Turn off hover mode' : 'Hover mode: mouse le jaane par sidebar khulega'}>{hoverMode ? '◉' : '○'}</button>
             <button className="sidebarExpand" onClick={toggleCollapsed} title="Expand"><ChevronRight size={15}/></button>
           </>
         )}
 
-        {!collapsed && <MenuSearch items={searchItems} onPick={selectMenu} variant="dark" recentKey="grd_admin_recent_menu" />}
+        {!mini && <MenuSearch items={searchItems} onPick={selectMenu} variant="dark" recentKey="grd_admin_recent_menu" />}
         <nav className="sidebarNav">
           <NavItem
             icon={LayoutDashboard}
             label="Dashboard"
             active={active === 'dashboard'}
-            collapsed={collapsed}
+            collapsed={mini}
             onClick={() => selectMenu('dashboard')}
           />
           {employeeMode && (navGroups['Mera Kaam'] || []).map(([key, label]) => {
             const ItemIcon = key === 'punch' ? Calendar : key === 'my-salary' ? Wallet : UserCog;
-            return <NavItem key={key} icon={ItemIcon} label={label} active={active === key} collapsed={collapsed} onClick={() => selectMenu(key)} />;
+            return <NavItem key={key} icon={ItemIcon} label={label} active={active === key} collapsed={mini} onClick={() => selectMenu(key)} />;
           })}
           {!employeeMode && Object.entries(navGroups).map(([group, items]) => {
             const allowed = allowedFor(items);
@@ -364,7 +379,7 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
               <div className="navGroupHead" key={group}>
                 <button
                   className={'navGroupButton' + (activeGroup === group ? ' active' : '')}
-                  title={collapsed ? group : undefined}
+                  title={mini ? group : undefined}
                   onClick={() => {
                     // HR: sidebar tab dabate hi HR dashboard khulta hai.
                     if (group === 'HR') setHrTab('dashboard');
@@ -380,7 +395,7 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
                   }}
                 >
                   <GroupIcon size={18} />
-                  {!collapsed && <span>{group}</span>}
+                  {!mini && <span>{group}</span>}
                 </button>
               </div>
             );
@@ -396,13 +411,13 @@ export function Shell({ active, setActive, user, onLogout, children, employeeMod
             </button>
           </div>
           <div className="sidebarAvatar" style={myPhoto ? { padding: 0, overflow: 'hidden' } : undefined}>{myPhoto ? <img src={myPhoto} alt="" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }} /> : initial}</div>
-          {!collapsed && (
+          {!mini && (
             <div className="sidebarFooterInfo">
               <strong>{user?.username}</strong>
               <button onClick={onLogout}>Log Out</button>
             </div>
           )}
-          {collapsed && (
+          {mini && (
             <button className="sidebarLogoutIcon" onClick={onLogout} title="Log Out">
               <LogOut size={16} />
             </button>
