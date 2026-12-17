@@ -668,7 +668,7 @@ function DealerLoanStatusTable({rows,onRefresh,title='Loan Status',description='
     <div className="dealerPanelHead"><div><h3>{title}</h3><p>{description}</p></div><button type="button" className="btn" onClick={onRefresh}>↻ Refresh</button></div>
     {!rows?.length ? <div className="dealerEmpty">{empty}</div> :
       <div className="tablewrap dealerTable"><table className="table"><thead><tr><th>Application</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead><tbody>
-        {rows.map((r,i)=><tr key={r.id ?? r.application_no ?? i}><td data-label="Application"><b>{r.application_no||r.loan_account_no||'—'}</b></td><td data-label="Customer">{r.customer_name||r.name||'—'}</td><td data-label="Amount">{r.loan_amount!=null ? '₹ '+Number(r.loan_amount).toLocaleString('en-IN') : '—'}</td><td data-label="Status">{String(r.status||'—').replaceAll('_',' ')}</td></tr>)}
+        {rows.map((r,i)=><tr key={r.id ?? r.application_no ?? i}><td data-label="Application"><b>{r.application_no||r.loan_account_no||'—'}</b></td><td data-label="Customer">{r.customer_name||r.name||'—'}</td><td data-label="Amount">{Number(r.loan_amount??r.loan_amount_requested)>0 ? '₹ '+Number(r.loan_amount??r.loan_amount_requested).toLocaleString('en-IN') : '—'}</td><td data-label="Status">{String(r.status||'—').replaceAll('_',' ')}</td></tr>)}
       </tbody></table></div>}
   </div></div>;
 }

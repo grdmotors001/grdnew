@@ -56,6 +56,25 @@ async function upsertChfplLoanRows(rows:any[]){
 }
 let chfplSeedTried=false;
 
+// Imported / purane CHFPL cases webhook se nahi aate, isliye dealer ka poora data bridge se cache me sync karo.
+const chfplDealerSyncedAt=new Map<number,number>();
+async function syncChfplDealerCache(dealerId:number){
+  if(!dealerId || Date.now()-(chfplDealerSyncedAt.get(dealerId)||0)<5*60*1000) return;
+  try{
+    // Sirf grd_dealer_id bhejo: code bhejne par CHFPL dealer ka naam/code badal sakta hai.
+    const d=await chfplBridge("/api/grd-dealer-loans",{grd_dealer_id:String(dealerId)});
+    const rows=(Array.isArray(d?.applications)?d.applications:[]).filter((x:any)=>Number(x?.id)>0);
+    if(rows.length){
+      await pool.query(
+        "INSERT INTO chfpl_loan_cache (chfpl_loan_id,grd_dealer_id,dealer_code,application_no,status,data,updated_at) "+
+        "SELECT (x->>'id')::bigint,$2,COALESCE(x->>'dealer_code',''),COALESCE(x->>'application_no',''),COALESCE(x->>'status',''),x,NOW() FROM jsonb_array_elements($1::jsonb) AS x "+
+        "ON CONFLICT (chfpl_loan_id) DO UPDATE SET grd_dealer_id=EXCLUDED.grd_dealer_id,dealer_code=EXCLUDED.dealer_code,application_no=EXCLUDED.application_no,status=EXCLUDED.status,data=chfpl_loan_cache.data||EXCLUDED.data,updated_at=NOW()",
+        [JSON.stringify(rows),dealerId]);
+    }
+    chfplDealerSyncedAt.set(dealerId,Date.now());
+  }catch(e:any){ console.error("[chfpl dealer sync]",e?.message||e); }
+}
+
 async function chfplSubmitLoan(body:any){
   const base=String(process.env.CHFPL_API_URL||'').replace(/\/$/,'');
   const bridgeSecret=String(process.env.CHFPL_GRD_BRIDGE_SECRET||'').trim();
@@ -183,6 +202,7 @@ export async function loanGet(path:string[],a:any):Promise<Response|null>{
           try{const seed=await chfplBridge("/api/grd-dealer-loans",{});await upsertChfplLoanRows(Array.isArray(seed?.applications)?seed.applications:[]);}catch(_e){}
         }else chfplSeedTried=true;
       }
+      if(a?.scope==="dealer") await syncChfplDealerCache(num(a.dealer_id));
       const cArgs:any[]=[];let cWhere="1=1";
       if(a?.scope==="dealer"){
         cArgs.push(num(a.dealer_id),String(q.grd_dealer_code||""));
