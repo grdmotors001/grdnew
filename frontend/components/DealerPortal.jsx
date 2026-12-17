@@ -664,11 +664,19 @@ function DealerTable({headers,rows,row,pageSize=35,rowProps,wrapClass=''}) {
 }
 
 function DealerLoanStatusTable({rows,onRefresh,title='Loan Status',description='Dealer loan applications and their current status.',empty='No loan applications found.'}) {
+  const [search,setSearch]=useState('');
+  const q=search.trim().toLowerCase();
+  const plain=(v)=>String(v||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const list=(rows||[]).filter(r=>{
+    if(!q) return true;
+    if([r.application_no,r.loan_account_no,r.customer_name,r.name,r.customer_phone,r.do_no,r.vehicle_no].join(' ').toLowerCase().includes(q)) return true;
+    return plain(q).length>0&&plain(r.vehicle_no).includes(plain(q));
+  });
   return <div className="dealerPage"><div className="dealerPanel">
-    <div className="dealerPanelHead"><div><h3>{title}</h3><p>{description}</p></div><button type="button" className="btn" onClick={onRefresh}>↻ Refresh</button></div>
-    {!rows?.length ? <div className="dealerEmpty">{empty}</div> :
-      <div className="tablewrap dealerTable"><table className="table"><thead><tr><th>Application</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead><tbody>
-        {rows.map((r,i)=><tr key={r.id ?? r.application_no ?? i}><td data-label="Application"><b>{r.application_no||r.loan_account_no||'—'}</b></td><td data-label="Customer">{r.customer_name||r.name||'—'}</td><td data-label="Amount">{Number(r.loan_amount??r.loan_amount_requested)>0 ? '₹ '+Number(r.loan_amount??r.loan_amount_requested).toLocaleString('en-IN') : '—'}</td><td data-label="Status">{String(r.status||'—').replaceAll('_',' ')}</td></tr>)}
+    <div className="dealerPanelHead"><div><h3>{title}</h3><p>{description}</p></div><input className="input dealerSearch" placeholder="Search name, D.O., vehicle, mobile…" value={search} onChange={e=>setSearch(e.target.value)}/><button type="button" className="btn" onClick={onRefresh}>↻ Refresh</button></div>
+    {!list.length ? <div className="dealerEmpty">{q?'Search me kuch nahi mila.':empty}</div> :
+      <div className="tablewrap dealerTable"><table className="table"><thead><tr><th>Application</th><th>D.O. No.</th><th>Customer</th><th>Vehicle No.</th><th>Amount</th><th>Status</th></tr></thead><tbody>
+        {list.map((r,i)=>{const amt=Number(r.loan_amount??r.loan_amount_requested);return <tr key={r.id ?? r.application_no ?? i}><td data-label="Application"><b>{r.application_no||r.loan_account_no||'—'}</b></td><td data-label="D.O. No.">{r.do_no||'—'}</td><td data-label="Customer">{r.customer_name||r.name||'—'}</td><td data-label="Vehicle No.">{r.vehicle_no||'—'}</td><td data-label="Amount">{amt>0 ? '₹ '+amt.toLocaleString('en-IN') : '—'}</td><td data-label="Status">{String(r.status||'—').replaceAll('_',' ')}</td></tr>})}
       </tbody></table></div>}
   </div></div>;
 }
@@ -1282,10 +1290,10 @@ function DealerSaleInvoices({invoices,canPrint=true}) {
   const [search,setSearch]=useState('');
   const [printId,setPrintId]=useState(null);
   const q=search.trim().toLowerCase();
-  const rows=(invoices||[]).filter(v=>!q||[v.date,v.bill_no,v.chassis_no,v.product_name,v.buyer_name].join(' ').toLowerCase().includes(q));
+  const rows=(invoices||[]).filter(v=>!q||[v.date,v.bill_no,v.chassis_no,v.product_name,v.buyer_name,v.do_no].join(' ').toLowerCase().includes(q));
   return <div className="dealerPanel">
-    <div className="dealerPanelHead"><div><h3>Tax Invoices</h3><p>New Rickshaw ke bane hue tax invoice.</p></div><input className="input dealerSearch" placeholder="Search bill, chassis, buyer…" value={search} onChange={e=>setSearch(e.target.value)}/></div>
-    <DealerTable headers={canPrint?['Date','Bill No.','Chassis No.','Model','Buyer','Total','Print']:['Date','Bill No.','Chassis No.','Model','Buyer','Total']} rows={rows} pageSize={35} row={i=><><td data-label="Date">{formatDate(i.date)}</td><td data-label="Bill No.">{i.bill_no}</td><td data-label="Chassis No.">{i.chassis_no}</td><td data-label="Model">{i.product_name}</td><td data-label="Buyer">{i.buyer_name}</td><td data-label="Total">{i.bill_total}</td>{canPrint&&<td data-label="Print"><button type="button" className="btn" onClick={()=>setPrintId(i.id)}>🖨 Print</button></td>}</>}/>
+    <div className="dealerPanelHead"><div><h3>Tax Invoices</h3><p>New Rickshaw ke bane hue tax invoice.</p></div><input className="input dealerSearch" placeholder="Search bill, chassis, buyer, D.O.…" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+    <DealerTable headers={canPrint?['Date','Bill No.','D.O. No.','Chassis No.','Model','Buyer','Loan Amount','Total','Print']:['Date','Bill No.','D.O. No.','Chassis No.','Model','Buyer','Loan Amount','Total']} rows={rows} pageSize={35} row={i=><><td data-label="Date">{formatDate(i.date)}</td><td data-label="Bill No.">{i.bill_no}</td><td data-label="D.O. No.">{i.do_no||'—'}</td><td data-label="Chassis No.">{i.chassis_no}</td><td data-label="Model">{i.product_name}</td><td data-label="Buyer">{i.buyer_name}</td><td data-label="Loan Amount">{Number(i.hypothecation_amount)>0?'₹ '+Number(i.hypothecation_amount).toLocaleString('en-IN'):'—'}</td><td data-label="Total">{i.bill_total}</td>{canPrint&&<td data-label="Print"><button type="button" className="btn" onClick={()=>setPrintId(i.id)}>🖨 Print</button></td>}</>}/>
     {canPrint&&printId&&<TaxInvoicePrintView invoiceId={printId} onClose={()=>setPrintId(null)}/>}
   </div>;
 }

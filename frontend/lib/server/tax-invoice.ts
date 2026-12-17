@@ -2,6 +2,7 @@
 // tax-invoices list/get/create/cancel/payment/print aur dealer portal ka dealer/tax-invoices (view + edit).
 // TI_CALC wo SQL hai jo taxable/CGST/SGST/IGST/total nikalta hai; baaki modules (reports, dealer portal) bhi ise import karte hain.
 import { pool, num, idOf, ymd, todayDate, columns, json, SQL_TI_INTRA } from "./common";
+import { pushBillToChfpl } from "./chfpl-bill";
 import { audit } from "./permissions";
 import { ensureTaxInvoiceRecordColumns } from "./reports-sales";
 import { dealerSellerOverride } from "./dealer-invoice";
@@ -110,6 +111,7 @@ export async function taxInvoicePost(req:Request,path:string[],b:any,a:any,deps:
         if(vc.has("stage")) await pool.query("UPDATE vehicle SET stage='Tax Invoice'"+(vc.has("dealer_name")?",dealer_name=COALESCE($1,dealer_name)":"")+" WHERE id="+(vc.has("dealer_name")?"$2":"$1"),vc.has("dealer_name")?[b.dealer_name||null,num(b.vehicle_id)]:[num(b.vehicle_id)]);
       }
       await audit(a,"tax-invoices","Bill (Tax Invoice) created",r.rows[0]?.id,null,{bill_no:r.rows[0]?.bill_no,chassis_no:r.rows[0]?.chassis_no,dealer:r.rows[0]?.dealer_name,date:r.rows[0]?.date,sale_amount:r.rows[0]?.sale_amount},r.rows[0]?.dealer_id,r.rows[0]?.bill_no||r.rows[0]?.id);
+      await pushBillToChfpl(r.rows[0]?.id);
       return Response.json({success:true,row:r.rows[0],data:r.rows[0],gst:{rate,amount:gst,cgst:sameState?gst/2:0,sgst:sameState?gst/2:0,igst:sameState?0:gst}},{status:201});
     }
     if(p.startsWith("tax-invoices/") && p.endsWith("/cancel")){

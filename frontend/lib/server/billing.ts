@@ -2,6 +2,7 @@
 // Endpoints: billing/pending-sales*, billing/vehicle-inventory*, dealer/pending-sales*.
 // ensureBillingSalesSchema / upsertBillingCustomer dusre modules (tax-invoice, delivery-challan, cashbook) bhi use karte hain, isliye export hain.
 import { addColumns, columns, idOf, json, num, pool } from "./common";
+import { pushBillToChfpl } from "./chfpl-bill";
 import { healManualChallanStock } from "./manual-challan";
 import { actionAllowed, audit, billingStaff } from "./permissions";
 import { enrichCashCustomers, ensureDealerCashSchema } from "./dealer-cashbook";
@@ -508,6 +509,7 @@ export async function billingPost(req:Request,path:string[],b:any,a:any,deps:Bil
         if(s.vehicle_id)await rr.query("UPDATE vehicle SET stage='Tax Invoice' WHERE id=$1",[s.vehicle_id]);
         await rr.query("COMMIT");
         await audit(a,"tax-invoices","Bill (Tax Invoice) created",inv.id,null,{bill_no:inv.bill_no,chassis_no:inv.chassis_no,dealer:inv.dealer_name,date:inv.date,sale_amount:inv.sale_amount},inv.dealer_id,inv.bill_no||inv.id);
+        await pushBillToChfpl(inv.id);
         return Response.json({success:true,invoice:inv});
       }catch(e){await rr.query("ROLLBACK");throw e}finally{rr.release()}
     }

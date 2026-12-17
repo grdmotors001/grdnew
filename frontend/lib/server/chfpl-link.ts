@@ -11,7 +11,7 @@ const code=(v:any)=>String(v??"").toUpperCase().replace(/[^A-Z0-9]/g,"");
 const phone=(v:any)=>{const d=String(v??"").replace(/\D/g,"").slice(-10);return d.length===10?d:""};
 // "MURLI PRASAD C/O PARAS NATH" -> "MURLIPRASAD"
 const person=(v:any)=>code(String(v??"").split(/\b[CSWD]\s*\/\s*O\b/i)[0]);
-const view=(x:any,how:string)=>({how,application_no:x.application_no||"",loan_account_no:x.loan_account_no||"",status:String(x.status||"").replaceAll("_"," "),loan_amount:Number(x.loan_amount_requested||0),customer_name:x.customer_name||""});
+const view=(x:any,how:string)=>({id:Number(x.id),how,application_no:x.application_no||"",loan_account_no:x.loan_account_no||"",status:String(x.status||"").replaceAll("_"," "),loan_amount:Number(x.loan_amount_requested||0),customer_name:x.customer_name||""});
 
 export async function findChfplLoan(did:number,keys:string[],c:{name:any;phone:any;vehicle_no:any;chassis_no:any}){
   await ensureTable();
@@ -41,5 +41,5 @@ export async function saveChfplLink(did:number,key:string,ref:string){
     loanId=Number(hit.id);
   }
   await pool.query("INSERT INTO customer_chfpl_link (dealer_id,customer_key,chfpl_loan_id) VALUES ($1,$2,$3) ON CONFLICT (dealer_id,customer_key) DO UPDATE SET chfpl_loan_id=EXCLUDED.chfpl_loan_id,updated_at=NOW()",[did,key,loanId]);
-  return {success:true};
+  return {success:true,loanId};
 }

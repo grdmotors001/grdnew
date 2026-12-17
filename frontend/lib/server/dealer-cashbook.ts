@@ -3,6 +3,7 @@
 // Helpers (ensureDealerCashSchema, dealerDayBook, enrichCashCustomers...) admin reports me bhi use hote hain, isliye export hain.
 import { pool, num, idOf, ymd, todayDate, columns } from "./common";
 import { findChfplLoan, saveChfplLink } from "./chfpl-link";
+import { pushBillToChfpl } from "./chfpl-bill";
 import { audit, isAdmin } from "./permissions";
 
 // Bade route file ka function jo yahan se seedhe import nahi ho sakta (route.ts se non-handler export allowed nahi).
@@ -400,6 +401,11 @@ export async function dealerCashbookPost(path:string[],b:any,a:any):Promise<Resp
         :await pool.query("SELECT 1 FROM dealer_cash_customer WHERE id=$1 AND dealer_id=$2",[idOf(key),did]);
       if(!own.rowCount)return Response.json({error:"Customer not found."},{status:404});
       const out:any=await saveChfplLink(did,key,String(b?.ref||"").trim());
+      // Manual link ke baad is customer ke bill ki vehicle detail bhi CHFPL bhej do.
+      if(out.loanId){
+        const inv=billM?Number(billM[1]):idOf((await pool.query("SELECT invoice_id FROM grd_billing_sale WHERE dealer_cash_customer_id=$1 AND invoice_id IS NOT NULL ORDER BY id DESC LIMIT 1",[idOf(key)])).rows[0]?.invoice_id);
+        if(inv) await pushBillToChfpl(inv,out.loanId);
+      }
       return Response.json(out,{status:out.error?404:200});
     }
     if(a.scope==="dealer" && p==="dealer/cash-book/expense"){
