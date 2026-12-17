@@ -5,7 +5,7 @@ import { get, post } from '../lib/api';
 import { DealerLoanDocuments } from './DealerLoanDocuments';
 
 const blankPerson = {
-  full_name:'', phone:'', email:'', dob:'', gender:'', pan:'', aadhaar:'',
+  full_name:'', father_name:'', phone:'', email:'', dob:'', gender:'', pan:'', aadhaar:'',
   occupation:'', monthly_income:'', pincode:'', city:'', state:'', address:'',
   relation_with_customer:'', remarks:''
 };
@@ -16,6 +16,7 @@ function PersonFields({ value, setValue, title, relationLabel, compact=false }) 
     <div className="dealerFormCardHead"><div><span className="dealerFormEyebrow">CUSTOMER DETAILS</span><h2>{title}</h2></div></div>
     <div className={'dealerPersonGrid'+(compact?' compact':'')}>
       <label>Full Name *<input className="input" placeholder="Enter full name" value={value.full_name} onChange={e=>set('full_name',e.target.value)} /></label>
+      <label>Father Name<input className="input" placeholder="Father's / husband's name" value={value.father_name||''} onChange={e=>set('father_name',e.target.value)} /></label>
       <label>Phone Number *<input className="input" inputMode="numeric" placeholder="10 digit mobile" value={value.phone} onChange={e=>set('phone',e.target.value.replace(/\D/g,'').slice(0,10))}/></label>
       <label>Email<input className="input" type="email" placeholder="Email address" value={value.email} onChange={e=>set('email',e.target.value)}/></label>
       <label>Date of Birth<input className="input" type="date" value={value.dob} onChange={e=>set('dob',e.target.value)}/></label>

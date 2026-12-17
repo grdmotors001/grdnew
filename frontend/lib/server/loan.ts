@@ -487,6 +487,7 @@ export async function loanPost(req:Request,path:string[],b:any,a:any):Promise<Re
         const input:any={
           dealer_id:did,
           full_name:String(borrower.full_name||"").trim()||null,
+          father_name:String(borrower.father_name||"").trim()||null,
           phone:String(borrower.phone||"").trim()||null,
           email:String(borrower.email||"").trim()||null,
           dob:borrower.dob||null,
