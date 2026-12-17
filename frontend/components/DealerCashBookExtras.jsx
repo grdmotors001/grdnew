@@ -385,6 +385,15 @@ function CustomerDetailModal({ customer, onClose }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
+  const [ref, setRef] = useState(''), [linkMsg, setLinkMsg] = useState(''), [linking, setLinking] = useState(false), [version, setVersion] = useState(0);
+  const saveLink = async (value) => {
+    setLinking(true); setLinkMsg('');
+    try {
+      await post('/dealer/cash-book/customers/' + customer.id + '/chfpl-link', { ref: value });
+      setRef(''); setVersion((n) => n + 1);
+    } catch (e) { setLinkMsg(e.message || 'Link save nahi hua'); }
+    finally { setLinking(false); }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -394,8 +403,9 @@ function CustomerDetailModal({ customer, onClose }) {
       .catch((e) => { if (alive) setErr(e.message || 'Could not load customer detail'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [customer.id]);
+  }, [customer.id, version]);
 
+  const chfpl = data?.chfpl;
   const c = data?.customer || customer;
   const v = data?.vehicle;
   const s = data?.sale;
@@ -467,6 +477,22 @@ function CustomerDetailModal({ customer, onClose }) {
             </div>
 
             <div style={{ marginTop:16 }}>
+              <h3 style={{ margin:'0 0 6px' }}>CHFPL Loan</h3>
+              {chfpl ? (
+                <p style={{ margin:'0 0 8px' }}>
+                  <b>{chfpl.application_no}</b>{chfpl.loan_account_no ? ' · ' + chfpl.loan_account_no : ''} · {chfpl.customer_name} · {money(chfpl.loan_amount)} · {chfpl.status}
+                  <span className="muted"> ({chfpl.how === 'auto' ? 'auto match' : 'manual link'})</span>
+                </p>
+              ) : <p className="muted" style={{ margin:'0 0 8px' }}>Koi CHFPL loan link nahi hai.</p>}
+              <div className="actions">
+                <input className="input" placeholder="CHFPL application / loan A/C no." value={ref} onChange={(e) => setRef(e.target.value)} />
+                <button type="button" className="btn primary" disabled={linking || !ref.trim()} onClick={() => saveLink(ref)}>{chfpl ? 'Badlein' : 'Link karein'}</button>
+                {chfpl && <button type="button" className="btn" disabled={linking} onClick={() => saveLink('')}>Unlink</button>}
+              </div>
+              {linkMsg && <div className="error" style={{ marginTop:6 }}>{linkMsg}</div>}
+            </div>
+
+            <div style={{ marginTop:16 }}>
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', flexWrap:'wrap', gap:8 }}>
                 <h3 style={{ margin:'0 0 6px' }}>Expenses on this customer</h3>
                 <b>Total: {money(summary?.total)} <span className="muted" style={{ fontWeight:400 }}>({summary?.count || 0} entries)</span></b>
@@ -522,7 +548,7 @@ function CustomerDetailModal({ customer, onClose }) {
 
             <div style={{ marginTop:16 }}>
               <h3 style={{ margin:'0 0 6px' }}>Documents</h3>
-              <CustomerDocumentsPanel groups={DEALER_DOC_GROUPS} query={{ customer_id: customer.id }} scope="dealer" />
+              <CustomerDocumentsPanel groups={DEALER_DOC_GROUPS} query={String(customer.id).startsWith('bill-') ? { invoice_id: String(customer.id).slice(5) } : { customer_id: customer.id }} scope="dealer" />
             </div>
           </>
         )}

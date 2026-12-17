@@ -56,6 +56,13 @@ async function upsertChfplLoanRows(rows:any[]){
 }
 let chfplSeedTried=false;
 
+export async function loadChfplDealerLoans(dealerId:number):Promise<any[]>{
+  await ensureChfplLoanCache();
+  await syncChfplDealerCache(dealerId);
+  const r=await pool.query("SELECT chfpl_loan_id,status,application_no,data FROM chfpl_loan_cache WHERE grd_dealer_id=$1",[dealerId]);
+  return r.rows.map((x:any)=>({...(x.data||{}),id:Number(x.chfpl_loan_id),status:x.status||x.data?.status||"",application_no:x.application_no||x.data?.application_no||""}));
+}
+
 // Imported / purane CHFPL cases webhook se nahi aate, isliye dealer ka poora data bridge se cache me sync karo.
 const chfplDealerSyncedAt=new Map<number,number>();
 async function syncChfplDealerCache(dealerId:number){

@@ -2,6 +2,7 @@
 // Dealer-portal endpoints: dealer/ledger*, dealer/cash-book*, dealer/cash-position.
 // Helpers (ensureDealerCashSchema, dealerDayBook, enrichCashCustomers...) admin reports me bhi use hote hain, isliye export hain.
 import { pool, num, idOf, ymd, todayDate, columns } from "./common";
+import { findChfplLoan, saveChfplLink } from "./chfpl-link";
 import { audit, isAdmin } from "./permissions";
 
 // Bade route file ka function jo yahan se seedhe import nahi ho sakta (route.ts se non-handler export allowed nahi).
@@ -371,7 +372,10 @@ export async function dealerCashbookGet(req:Request,path:string[],a:any,deps:Cas
       const saleAmount=num(sale?.sale_amount)||num(customer.sale_amount)||num(inv?.sale_amount);
       const loanAmount=num(sale?.hypothecation_amount)||num(customer.loan_amount)||num(inv?.hypothecation_amount);
       const paid=num(customer.paid_amount);
+      // CHFPL loan: band/slow ho to bhi customer detail khulna chahiye.
+      const chfpl=await findChfplLoan(did,[String(customer.id),...(inv?.id?["bill-"+inv.id]:[])],{name:customer.name,phone:customer.phone,vehicle_no:inv?.vehicle_reg_no||sale?.vehicle_reg_no||customer.vehicle_no,chassis_no:chassis}).catch((e:any)=>{console.error("[chfpl link]",e?.message||e);return null});
       return Response.json({
+        chfpl,
         customer:{id:customer.id,name:customer.name,phone:customer.phone,page_no:customer.page_no,date:ymd(customer.date),status:customer.status,status_label:customer.status_label||customer.status,cancel_reason:customer.cancel_reason||"",
           address:sale?.customer_address||inv?.buyer_address||"",father_name:sale?.buyer_father_name||"",aadhar:sale?.buyer_aadhar||"",pan:sale?.buyer_pan||""},
         vehicle,
@@ -389,6 +393,15 @@ export async function dealerCashbookGet(req:Request,path:string[],a:any,deps:Cas
 export async function dealerCashbookPost(path:string[],b:any,a:any):Promise<Response|null>{
   const p=path.join("/");
   if(a?.scope!=="dealer")return null;
+    if(p.startsWith("dealer/cash-book/customers/")&&p.endsWith("/chfpl-link")){
+      const did=num(a.dealer_id),key=String(path[path.length-2]||""),billM=/^bill-(\d+)$/.exec(key);
+      const own=billM
+        ?await pool.query("SELECT 1 FROM tax_invoice ti WHERE ti.id=$1 AND (ti.dealer_id=$2 OR lower(btrim(COALESCE(ti.dealer_name,'')))=(SELECT lower(btrim(name)) FROM dealer WHERE id=$2))",[Number(billM[1]),did])
+        :await pool.query("SELECT 1 FROM dealer_cash_customer WHERE id=$1 AND dealer_id=$2",[idOf(key),did]);
+      if(!own.rowCount)return Response.json({error:"Customer not found."},{status:404});
+      const out:any=await saveChfplLink(did,key,String(b?.ref||"").trim());
+      return Response.json(out,{status:out.error?404:200});
+    }
     if(a.scope==="dealer" && p==="dealer/cash-book/expense"){
       await ensureDealerCashSchema();
       const did=num(a.dealer_id),amount=num(b.amount);
