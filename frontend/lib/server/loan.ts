@@ -17,6 +17,7 @@ async function ensureLoanWorkflowBridgeSchemaOnce(){
   await pool.query("ALTER TABLE loan_workflow ADD COLUMN IF NOT EXISTS chfpl_loan_id bigint");
   await pool.query("ALTER TABLE loan_workflow ADD COLUMN IF NOT EXISTS chfpl_status_updated_at timestamptz");
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS loan_workflow_chfpl_loan_id_uq ON loan_workflow(chfpl_loan_id) WHERE chfpl_loan_id IS NOT NULL");
+  await pool.query("ALTER TABLE loan_workflow ADD COLUMN IF NOT EXISTS loan_vehicle_no text, ADD COLUMN IF NOT EXISTS loan_sale_value numeric, ADD COLUMN IF NOT EXISTS loan_file_charge numeric");
 }
 export async function chfplBridge(path:string, query:Record<string,string>={}){
   const base=String(process.env.CHFPL_API_URL||'').replace(/\/$/,'');
@@ -378,9 +379,13 @@ export async function loanPost(req:Request,path:string[],b:any,a:any):Promise<Re
       const vl=b.vehicle_loan||{};
       if(!String(borrower.full_name||"").trim()||!/^[0-9]{10}$/.test(String(borrower.phone||"")))return Response.json({error:"Borrower name aur 10-digit phone required hai."},{status:400});
       if(!/^[0-9]{12}$/.test(String(borrower.aadhaar||"")))return Response.json({error:"12-digit Aadhaar required hai."},{status:400});
-      if(!idOf(vl.vehicle_model_id||vl.grd_model_id))return Response.json({error:"Vehicle model select karein."},{status:400});
+      const isOld=b.loan_type==="OLD";
+      if(!isOld&&!idOf(vl.vehicle_model_id||vl.grd_model_id))return Response.json({error:"Vehicle model select karein."},{status:400});
+      if(isOld&&!String(vl.vehicle_no||"").trim())return Response.json({error:"Old vehicle ka Vehicle No. required hai."},{status:400});
+      const co=b.co_borrower||{};
+      if(b.co_borrower_required&&(!String(co.full_name||"").trim()||!/^[0-9]{10}$/.test(String(co.phone||""))))return Response.json({error:"Co-Borrower name aur 10-digit phone required hai."},{status:400});
       if(!num(vl.loan_amount_requested)||!num(vl.tenure_months))return Response.json({error:"Loan amount aur tenure required hai."},{status:400});
-      const payload={customer_id:b.customer_id||null,borrower,guarantor:b.guarantor||{},co_borrower:b.co_borrower||{},vehicle_loan:vl,loan_type:b.loan_type||"NEW"};
+      const payload={customer_id:b.customer_id||null,borrower,guarantor:b.guarantor||{},co_borrower:b.co_borrower||{},co_borrower_required:!!b.co_borrower_required,vehicle_loan:vl,loan_type:b.loan_type||"NEW"};
       const existing=b.draft_id?await loadDraft(b.draft_id,did):null;
       if(b.draft_id&&!existing)return Response.json({error:"Draft nahi mila."},{status:404});
       if(existing){
@@ -475,9 +480,12 @@ export async function loanPost(req:Request,path:string[],b:any,a:any):Promise<Re
       const coBorrower=b.co_borrower||{};
       const vehicleLoan={...(b.vehicle_loan||{})};
       const modelId=idOf(vehicleLoan.vehicle_model_id||vehicleLoan.grd_model_id);
-      if(!modelId)return Response.json({error:"Vehicle model select karein."},{status:400});
-      const model=(await pool.query("SELECT * FROM product WHERE id=$1 LIMIT 1",[modelId])).rows[0];
-      if(!model)return Response.json({error:"Selected vehicle model not found."},{status:404});
+      const isOld=b.loan_type==="OLD";
+      const vehicleNo=String(vehicleLoan.vehicle_no||"").trim().toUpperCase();
+      if(!isOld&&!modelId)return Response.json({error:"Vehicle model select karein."},{status:400});
+      if(isOld&&!vehicleNo)return Response.json({error:"Old vehicle ka Vehicle No. required hai."},{status:400});
+      const model=modelId?(await pool.query("SELECT * FROM product WHERE id=$1 LIMIT 1",[modelId])).rows[0]:null;
+      if(modelId&&!model)return Response.json({error:"Selected vehicle model not found."},{status:404});
 
       // If this is a new customer, keep a local GRD customer record as well.
       // Existing customer_id is preserved exactly as submitted by the dealer.
@@ -509,8 +517,8 @@ export async function loanPost(req:Request,path:string[],b:any,a:any):Promise<Re
 
       const localNo=String(b.application_no||"").trim()||("APP-"+Date.now());
       const initial=await pool.query(
-        "INSERT INTO loan_workflow (application_no,dealer_id,customer_id,status,loan_amount,loan_model_name,loan_vehicle_type,chfpl_status_updated_at,created_at,updated_at) VALUES ($1,$2,$3,'PENDING_CHFPL_SYNC',$4,$5,$6,NOW(),NOW(),NOW()) RETURNING *",
-        [localNo,did,customerId,num(vehicleLoan.loan_amount_requested||b.loan_amount),String(model?.name||vehicleLoan.grd_model_name||"").trim()||null,String(vehicleLoan.vehicle_type||b.loan_vehicle_type||"3W").trim()||"3W"]
+        "INSERT INTO loan_workflow (application_no,dealer_id,customer_id,status,loan_amount,loan_model_name,loan_vehicle_type,chfpl_status_updated_at,created_at,updated_at,loan_vehicle_no,loan_sale_value,loan_file_charge) VALUES ($1,$2,$3,'PENDING_CHFPL_SYNC',$4,$5,$6,NOW(),NOW(),NOW(),$7,$8,$9) RETURNING *",
+        [localNo,did,customerId,num(vehicleLoan.loan_amount_requested||b.loan_amount),String(model?.name||vehicleLoan.grd_model_name||"").trim()||null,String(vehicleLoan.vehicle_type||b.loan_vehicle_type||"3W").trim()||"3W",vehicleNo||null,num(vehicleLoan.sale_value)||null,num(vehicleLoan.file_charge)||null]
       );
       const local=initial.rows[0];
 

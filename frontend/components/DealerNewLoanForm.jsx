@@ -41,7 +41,8 @@ export function DealerNewLoanForm({ onBack }) {
   const [guarantor,setGuarantor]=useState(blankPerson);
   const [coBorrower,setCoBorrower]=useState(blankPerson);
   const [customerId,setCustomerId]=useState('');
-  const [vehicleLoan,setVehicleLoan]=useState({vehicle_model_id:'',loan_amount_requested:'80000',tenure_months:'36'});
+  const [vehicleLoan,setVehicleLoan]=useState({vehicle_model_id:'',vehicle_no:'',sale_value:'',file_charge:'',loan_amount_requested:'80000',tenure_months:'36'});
+  const [coRequired,setCoRequired]=useState(false);
   const [loanType,setLoanType]=useState('NEW');
   const [loanMasters,setLoanMasters]=useState({models:[],loan_types:[]});
   const [saving,setSaving]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState(null);
@@ -78,12 +79,19 @@ export function DealerNewLoanForm({ onBack }) {
     setError('');
     if(!borrower.full_name||!/^[0-9]{10}$/.test(borrower.phone)){setError('Borrower name aur 10-digit phone required hai.');setStep('borrower');return;}
     if(!/^[0-9]{12}$/.test(borrower.aadhaar||'')){setError('12-digit Aadhaar required hai.');setStep('borrower');return;}
-    if(!vehicleLoan.vehicle_model_id){setError('Vehicle model select karein.');setStep('loan');return;}
+    if(coRequired&&(!coBorrower.full_name.trim()||!/^[0-9]{10}$/.test(coBorrower.phone))){setError('Co-Borrower name aur 10-digit phone required hai.');setStep('coBorrower');return;}
+    if(loanType==='NEW'&&!vehicleLoan.vehicle_model_id){setError('Vehicle model select karein.');setStep('loan');return;}
+    if(loanType==='OLD'&&!vehicleLoan.vehicle_no.trim()){setError('Old vehicle ka Vehicle No. daalein.');setStep('loan');return;}
     if(!vehicleLoan.loan_amount_requested||!vehicleLoan.tenure_months){setError('Loan amount aur tenure mandatory hai.');setStep('loan');return;}
     setSaving(true);
     try{
       const d=await post('/dealer/loan-draft',{
-        draft_id:draftId,customer_id:customerId||null,borrower,guarantor,co_borrower:coBorrower,vehicle_loan:vehicleLoan,loan_type:loanType
+        draft_id:draftId,customer_id:customerId||null,borrower,guarantor,
+        co_borrower:coRequired?coBorrower:{},co_borrower_required:coRequired,
+        vehicle_loan:{...vehicleLoan,
+          vehicle_model_id:loanType==='NEW'?vehicleLoan.vehicle_model_id:'',
+          vehicle_no:loanType==='OLD'?vehicleLoan.vehicle_no.trim():''},
+        loan_type:loanType
       },{ timeoutMs: 30000 });
       setDraftId(d.draft_id);
       setPhase('docs');
@@ -99,7 +107,7 @@ export function DealerNewLoanForm({ onBack }) {
 
   if(phase==='docs'&&draftId) return <DealerLoanDocuments
     draftId={draftId}
-    parties={{applicant:borrower.full_name||'Applicant',guarantor:guarantor.full_name||'',co_borrower:coBorrower.full_name||''}}
+    parties={{applicant:borrower.full_name||'Applicant',guarantor:guarantor.full_name||'',co_borrower:coRequired?coBorrower.full_name||'':''}}
     summary={{name:borrower.full_name,phone:borrower.phone,amount:vehicleLoan.loan_amount_requested,tenure:vehicleLoan.tenure_months}}
     onBack={()=>setPhase('form')}
     onSubmitted={d=>setSuccess(d)}
@@ -108,7 +116,7 @@ export function DealerNewLoanForm({ onBack }) {
   const steps=[
     ['borrower','01','Borrower','Customer / Applicant'],
     ['guarantor','02','Guaranter','Required party details'],
-    ['coBorrower','03','Co-Borrower','Optional party details'],
+    ['coBorrower','03','Co-Borrower',coRequired?'Required':'Not required'],
     ['loan','04','Loan','Vehicle & loan details']
   ];
 
@@ -121,7 +129,15 @@ export function DealerNewLoanForm({ onBack }) {
       <div className="dealerLoanMain">
         {step==='borrower'&&<><PersonFields value={borrower} setValue={setBorrower} title="Borrower / Customer / Applicant"/></>}
         {step==='guarantor'&&<PersonFields value={guarantor} setValue={setGuarantor} title="Guaranter" relationLabel="Relation with Borrower"/>}
-        {step==='coBorrower'&&<PersonFields value={coBorrower} setValue={setCoBorrower} title="Co-Borrower" relationLabel="Relation with Borrower" compact/>}
+        {step==='coBorrower'&&<>
+          <div className="dealerFormCard"><div className="dealerFormCardHead"><div><span className="dealerFormEyebrow">CO-BORROWER</span><h2>Co-Borrower chahiye?</h2></div></div>
+            <div style={{display:'flex',gap:24,flexWrap:'wrap'}}>
+              <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}}><input type="checkbox" checked={coRequired} onChange={()=>setCoRequired(true)}/> Required</label>
+              <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}}><input type="checkbox" checked={!coRequired} onChange={()=>setCoRequired(false)}/> Not Required</label>
+            </div>
+          </div>
+          {coRequired&&<PersonFields value={coBorrower} setValue={setCoBorrower} title="Co-Borrower" relationLabel="Relation with Borrower" compact/>}
+        </>}
         {step==='loan'&&<LoanDetails vehicleLoan={vehicleLoan} setVehicle={setVehicle} loanType={loanType} setLoanType={setLoanType} loanMasters={loanMasters}/>}
 
         {error&&<div className="error dealerError">{error}</div>}
@@ -136,6 +152,9 @@ export function DealerNewLoanForm({ onBack }) {
           <div className="dealerSummaryRow"><span>Customer</span><b>{borrower.full_name||'Not entered'}</b></div>
           <div className="dealerSummaryRow"><span>Phone</span><b>{borrower.phone||'—'}</b></div>
           
+          {loanType==='OLD'&&<div className="dealerSummaryRow"><span>Vehicle No.</span><b>{vehicleLoan.vehicle_no||'—'}</b></div>}
+          {vehicleLoan.sale_value&&<div className="dealerSummaryRow"><span>Sale Value</span><b>₹ {Number(vehicleLoan.sale_value).toLocaleString('en-IN')}</b></div>}
+          {vehicleLoan.file_charge&&<div className="dealerSummaryRow"><span>File Charge</span><b>₹ {Number(vehicleLoan.file_charge).toLocaleString('en-IN')}</b></div>}
           <div className="dealerSummaryRow"><span>Loan Amount</span><b>₹ {(Number(vehicleLoan.loan_amount_requested)||0).toLocaleString('en-IN')}</b></div>
           <div className="dealerSummaryRow"><span>Tenure</span><b>{vehicleLoan.tenure_months ? `${vehicleLoan.tenure_months} Months` : '—'}</b></div>
         </div>
@@ -150,7 +169,11 @@ function LoanDetails({vehicleLoan,setVehicle,loanType,setLoanType,loanMasters}){
   return <div className="dealerLoanDetails">
     <div className="dealerFormCard"><div className="dealerFormCardHead"><div><span className="dealerFormEyebrow">VEHICLE & LOAN</span><h2>Loan Details</h2></div></div>
       <div className="dealerPersonGrid"><label>Loan Type *<select className="input" value={loanType} onChange={e=>setLoanType(e.target.value)}><option value="NEW">NEW MODEL</option><option value="OLD">OLD MODEL</option></select></label>
-      <label>Model Name<select className="input" value={vehicleLoan.vehicle_model_id} onChange={e=>setV('vehicle_model_id',e.target.value)}><option value="">Select model</option>{(loanMasters.models||[]).map(m=><option key={m.id} value={m.id}>{m.name}{m.code?' · '+m.code:''}</option>)}</select></label>
+      {loanType==='NEW'
+        ?<label>Model Name *<select className="input" value={vehicleLoan.vehicle_model_id} onChange={e=>setV('vehicle_model_id',e.target.value)}><option value="">Select model</option>{(loanMasters.models||[]).map(m=><option key={m.id} value={m.id}>{m.name}{m.code?' · '+m.code:''}</option>)}</select></label>
+        :<label>Vehicle No. *<input className="input" placeholder="DL1AB1234" maxLength={15} value={vehicleLoan.vehicle_no} onChange={e=>setV('vehicle_no',e.target.value.toUpperCase())}/></label>}
+      <label>Sale Value (Optional)<input className="input" type="number" min="0" placeholder="₹ Sale value" value={vehicleLoan.sale_value} onChange={e=>setV('sale_value',e.target.value)}/></label>
+      <label>File Charge<input className="input" type="number" min="0" placeholder="₹ File charge" value={vehicleLoan.file_charge} onChange={e=>setV('file_charge',e.target.value)}/></label>
       <label>Loan Amount Requested *<input className="input" type="number" min="1" placeholder="₹ Loan amount" value={vehicleLoan.loan_amount_requested} onChange={e=>setV('loan_amount_requested',e.target.value)}/></label>
       <label>Tenure (Months) *<select className="input" value={vehicleLoan.tenure_months} onChange={e=>setV('tenure_months',e.target.value)}><option value="">Select tenure</option>{[12,18,24,30,36,48].map(x=><option key={x}>{x}</option>)}</select></label>
       </div>

@@ -19,6 +19,7 @@ import { MenuSearch, MobileSearchSheet } from './MenuSearch';
 import { HelpButton } from './HelpButton';
 import { DealerProfilePage, DealerPasswordPage } from './DealerProfilePage';
 import { Field, ErrorBanner } from './ui';
+import { dealerShows } from '../lib/dealerMenu';
 import { TaxInvoicePrintView } from './PrintDocs';
 
 const DEALER_EXPENSE_CATEGORIES = [
@@ -138,12 +139,27 @@ export function DealerPortal({ dealer, onLogout }) {
   const canBatteryAddition = portalModules.has('battery-addition');
   const canOldRickshawSales = portalModules.has('old-rickshaw-sales');
   const activeHeaderSection = dealerHeaderSectionByTab[tab] || null;
+  // Admin ke hide kiye hue options (Dealer Master > Dealer Portal Permissions).
+  const show = (key) => {
+    const k = key === 'cash-handover' ? 'handover-create' : (key === 'loan-pending' || key === 'loan-approved' || key === 'loan-billed') ? 'loan-status' : key === 'customer-invoice' ? 'purchases' : key === 'pending-sales' ? 'balance-pending' : key;
+    return ['dashboard','profile','password'].includes(k) || dealerShows(portalModuleList, k);
+  };
+  const canSell = canCreateSale && show('create-sale');
   // Battery Withdrawal / Swap / Fit are grouped into one "Battery Adjustment"
   // side-nav entry. It shows up if the dealer has access to any of the three,
   // and lands on whichever of them is actually enabled for that dealer.
   const canBatteryAdjustment = canBatteryWithdrawal || canBatterySwap || canBatteryAddition;
   const defaultBatteryTab = canBatteryWithdrawal ? 'battery-withdrawal' : canBatterySwap ? 'battery-swap' : 'battery-addition';
   const sidebarEntries = nav.filter(([key]) => !SIDEBAR_HIDDEN_KEYS.has(key) && (key !== 'purchases' || canPurchase) && (key !== 'cashbook' || canCashBook) && (key !== 'receipt-create' || canCashBook) && (key !== 'repair-receipt' || canRepairReceipt) && (key !== 'create-sale' || canCreateSale) && (key !== 'old-rickshaw-sales' || canOldRickshawSales) && (key !== 'ledger' || canLedger) && (key !== 'pending-sales' || canPendingFlow) && (key !== 'old-stock' || canPendingFlow));
+  // Group entry tab dikhe agar uske andar ka koi bhi option allowed ho.
+  const groupTabs = {
+    stock: STOCK_SECTION_KEYS.filter((k) => show(k) && (k !== 'old-stock' || canPendingFlow)),
+    'all-sale': ALL_SALE_KEYS.filter((k) => show(k) && (k !== 'old-rickshaw-sales' || canOldRickshawSales) && (k !== 'incentive' || canCashBook)),
+    cashbook: ['cashbook','all-customers','all-receipt','all-expenses','handover-create','payments'].filter(show),
+    'pending-sales': ['balance-pending'].filter(show),
+  };
+  const entryVisible = (key) => groupTabs[key] ? groupTabs[key].length > 0 : show(key);
+  for (let i = sidebarEntries.length - 1; i >= 0; i--) if (!entryVisible(sidebarEntries[i][0])) sidebarEntries.splice(i, 1);
   if (canBatteryAdjustment) {
     const batteryEntry = ['battery-adjustment', '🔋', 'Battery Adjustment'];
     const insertAt = sidebarEntries.findIndex(([key]) => key === 'cashbook' || key === 'payments' || key === 'ledger');
@@ -151,6 +167,7 @@ export function DealerPortal({ dealer, onLogout }) {
   }
   // Search: side menu + upar ke sub-menu + dashboard ke quick actions (sirf wahi jo is dealer ko allowed hain).
   const searchAllowed = (key) =>
+    show(key) &&
     (key !== 'incentive' || canCashBook) &&
     (!['cashbook','cash-handover','expenses-create','handover-create'].includes(key) || canCashBook) &&
     (key !== 'battery-withdrawal' || canBatteryWithdrawal) && (key !== 'battery-swap' || canBatterySwap) &&
@@ -159,16 +176,16 @@ export function DealerPortal({ dealer, onLogout }) {
   const dealerSearchItems = [
     ...sidebarEntries.map(([key, , label]) => ({ key, label, group: '' })),
     ...dealerHeaderSections.flatMap((sec) => sec.items.filter(([key]) => searchAllowed(key)).map(([key, label]) => ({ key, label, group: sec.label }))),
-    { key: 'newloan', label: 'New Loan', group: 'Dashboard' },
-    ...(canCreateSale ? [{ key: 'create-sale', label: 'Create Sale', group: 'Dashboard' }] : []),
-    ...(canCashBook ? [{ key: 'receipt-create', label: 'Create Receipt', group: 'Dashboard' }] : []),
-    ...(canCashBook ? [{ key: 'expenses-create', label: 'Shop Expense', group: 'Dashboard' }] : []),
+    ...(show('newloan') ? [{ key: 'newloan', label: 'New Loan', group: 'Dashboard' }] : []),
+    ...(canSell ? [{ key: 'create-sale', label: 'Create Sale', group: 'Dashboard' }] : []),
+    ...(canCashBook && show('receipt-create') ? [{ key: 'receipt-create', label: 'Create Receipt', group: 'Dashboard' }] : []),
+    ...(canCashBook && show('expenses-create') ? [{ key: 'expenses-create', label: 'Shop Expense', group: 'Dashboard' }] : []),
   ];
   const isBatteryAdjustmentActive = BATTERY_ADJUSTMENT_KEYS.includes(tab);
   const goToSidebarTab = (key) => {
-    if (key === 'all-sale') setTab('invoices');
-    else if (key === 'pending-sales') setTab('balance-pending');
-    else setTab(key === 'battery-adjustment' ? defaultBatteryTab : key);
+    if (key === 'battery-adjustment') setTab(defaultBatteryTab);
+    else if (groupTabs[key]) setTab(groupTabs[key].includes(key) ? key : (groupTabs[key][0] || 'dashboard'));
+    else setTab(key);
   };
 
   // Invoice banne ke baad My Stock (bina bill wali gaadiyan) aur Tax Invoices dono turant refresh.
@@ -227,8 +244,11 @@ export function DealerPortal({ dealer, onLogout }) {
   const isSalesman = Boolean(dealer?.is_salesman || dealer?.role === 'salesman');
   const personName = isSalesman ? String(dealer?.salesman || 'Salesman') : dealerName;
 
+  useEffect(() => { if (!show(tab)) setTab('dashboard'); }, [tab]);
+
   const standaloneForm =
-    (tab === 'create-sale' && canCreateSale) ? <DealerCreateSaleForm key={salePreset ? (salePreset.kind + (salePreset.chassis_no || salePreset.battery_no || '')) : 'free'} dealer={dealer} stock={stock} oldStock={oldStock} batteryStock={batteryStock} preset={salePreset} onBack={() => setTab(salePreset ? (salePreset.kind === 'battery' ? 'battery-stock' : 'stock') : 'dashboard')} /> :
+    !show(tab) ? null :
+    (tab === 'create-sale' && canSell) ? <DealerCreateSaleForm key={salePreset ? (salePreset.kind + (salePreset.chassis_no || salePreset.battery_no || '')) : 'free'} dealer={dealer} stock={stock} oldStock={oldStock} batteryStock={batteryStock} preset={salePreset} onBack={() => setTab(salePreset ? (salePreset.kind === 'battery' ? 'battery-stock' : 'stock') : 'dashboard')} /> :
     tab === 'newloan' ? <DealerNewLoanForm onBack={() => setTab('dashboard')} /> :
     (tab === 'expenses-create' && canCashBook) ? <div className="dealerPage"><div style={{marginBottom:10}}><button type="button" className="btn" onClick={() => setTab('dashboard')}>← Back</button></div><DealerExpenseCreatePage /></div> :
     (tab === 'battery-withdrawal' && canBatteryWithdrawal) ? <DealerBatteryWithdrawal dealer={dealer} onBack={() => setTab('dashboard')} /> :
@@ -337,6 +357,7 @@ export function DealerPortal({ dealer, onLogout }) {
           const section = dealerHeaderSections.find(s => s.label === activeHeaderSection);
           if (!section) return null;
           const items = section.items.filter(([key]) =>
+            show(key) &&
             (key !== 'incentive' || canCashBook) &&
             (key !== 'cashbook' && key !== 'cash-handover' && key !== 'expenses-create' && key !== 'handover-create' || canCashBook) &&
             (key !== 'battery-withdrawal' || canBatteryWithdrawal) &&
@@ -371,12 +392,12 @@ export function DealerPortal({ dealer, onLogout }) {
               ['Esc', 'Search saaf karo / band karo'],
             ] },
             { title: 'Dashboard se jaldi kaam', rows: [
-              ['New Loan', 'Naya loan application'],
-              ...(canCreateSale ? [['Create Sale', 'Naya sale (Showroom / Branch)']] : []),
+              ...(show('newloan') ? [['New Loan', 'Naya loan application']] : []),
+              ...(canSell ? [['Create Sale', 'Naya sale (Showroom / Branch)']] : []),
               ...(canCashBook ? [['Create Receipt', 'Cash receipt (Showroom)'], ['Shop Expense', 'Shop ka kharcha (Showroom)']] : []),
             ] },
           ]} /></span>
-          <button type="button" className="grdHeaderIcon" title="Office Chat" aria-label="Office Chat" onClick={()=>{ if (window.innerWidth <= 700) window.location.href = '/chat'; else setChatOpen(v=>!v); }}>💬</button>
+          {show('chat') && <button type="button" className="grdHeaderIcon" title="Office Chat" aria-label="Office Chat" onClick={()=>{ if (window.innerWidth <= 700) window.location.href = '/chat'; else setChatOpen(v=>!v); }}>💬</button>}
           <button type="button" className="grdHeaderIcon" title="Notifications" aria-label="Notifications">🔔</button>
           <div className="themePaletteWrap">
             <button type="button" className="themeColorButton" onClick={() => setShowPalette(v => !v)} title="Themes" aria-label="Open themes"><Palette size={14}/></button>
@@ -481,7 +502,7 @@ export function DealerPortal({ dealer, onLogout }) {
             ? [['battery-swap','🔄'],['battery-withdrawal','⬇️'],['battery-addition','🔌'],['battery-stock','🔋']]
             : [['cashbook','📒'],['all-expenses','💸'],['handover-create','🤝'],['payments','📲']])
             .map(([key,icon])=>{const it=dealerHeaderSections.find(x=>x.label===activeHeaderSection).items.find(x=>x[0]===key); return it?{key,icon,label:it[1]}:null})
-            .filter(b=>b
+            .filter(b=>b && show(b.key)
               && (!['cashbook','handover-create'].includes(b.key) || canCashBook)
               && (!['old-stock','balance-pending'].includes(b.key) || canPendingFlow) && (b.key!=='battery-swap' || canBatterySwap) && (b.key!=='battery-withdrawal' || canBatteryWithdrawal) && (b.key!=='battery-addition' || canBatteryAddition))
             .map(b=><button type="button" role="tab" key={b.key} className={'bkBlock'+((tab===b.key||(b.key==='handover-create'&&tab==='cash-handover'))?' active':'')} aria-selected={tab===b.key} onClick={()=>setTab(b.key)}><i>{b.icon}</i><span>{b.label}</span></button>)}
@@ -489,21 +510,21 @@ export function DealerPortal({ dealer, onLogout }) {
       </>}
 
       <nav className="dealerBottomNav dealerBottomNavForce" aria-label="Dealer bottom navigation">
-        {nav.filter(x=>['dashboard','stock','pending-sales'].includes(x[0]) && (x[0] !== 'pending-sales' || canPendingFlow)).map(([key,icon,label])=>
+        {nav.filter(x=>['dashboard','stock','pending-sales'].includes(x[0]) && (x[0] !== 'pending-sales' || canPendingFlow) && entryVisible(x[0])).map(([key,icon,label])=>
           <button type="button" key={key} className={sidebarKeyOf(tab)===key?'active':''} onClick={()=>{goToSidebarTab(key);setMobileNav(false)}}>
             <span>{icon}</span><small>{label}</small>
           </button>
         )}
-        {canCashBook
-          ? <button type="button" className={activeHeaderSection==='Bahikhata'?'active':''} onClick={()=>{setMobileNav(false);setTab('cashbook')}}><span>📒</span><small>Bahikhata</small></button>
+        {canCashBook && groupTabs.cashbook.length > 0
+          ? <button type="button" className={activeHeaderSection==='Bahikhata'?'active':''} onClick={()=>{setMobileNav(false);goToSidebarTab('cashbook')}}><span>📒</span><small>Bahikhata</small></button>
           : <button type="button" onClick={()=>{setMobileNav(false);setSearchOpen(true)}}><span>🔍</span><small>Search</small></button>}
         {canBatteryAdjustment
           ? <button type="button" className={activeHeaderSection==='Battery Adjustment'?'active':''} onClick={()=>{setMobileNav(false);setTab(defaultBatteryTab)}}><span>🔋</span><small>Battery</small></button>
           : <button type="button" className={mobileNav?'active':''} onClick={()=>setMobileNav(v=>!v)}><span>☰</span><small>More</small></button>}
       </nav>
       <MobileSearchSheet open={searchOpen} onClose={()=>setSearchOpen(false)} items={dealerSearchItems} onPick={goToSidebarTab} recentKey="grd_dealer_recent_menu" />
-      {standaloneForm || <>
-      {tab==='dashboard' && <DealerDashboard dealerName={personName} stockCount={stock?.count} challanCount={challans.length} invoiceCount={invoices.length} loanCount={loans.length} latest={latest} onNewLoan={()=>setTab('newloan')} onOpen={goToSidebarTab} cashPos={cashPos} canCashBook={canCashBook} canCreateSale={canCreateSale}/>} 
+      {standaloneForm || (show(tab) && <>
+      {tab==='dashboard' && <DealerDashboard dealerName={personName} stockCount={stock?.count} challanCount={challans.length} invoiceCount={invoices.length} loanCount={loans.length} latest={latest.filter(x=>show(x.type==='Tax Invoice'?'invoices':'challans'))} show={show} onNewLoan={()=>setTab('newloan')} onOpen={goToSidebarTab} cashPos={cashPos} canCashBook={canCashBook} canCreateSale={canSell}/>} 
       {tab==='profile' && <DealerProfilePage dealer={dealer}/>}
       {tab==='password' && <DealerPasswordPage/>}
       {tab!=='dashboard' && tab!=='profile' && tab!=='password' && <>
@@ -541,37 +562,37 @@ export function DealerPortal({ dealer, onLogout }) {
             .dealerStockExpand .table tbody tr.sxRow.open td.sxMore:first-of-type{margin-top:6px}
             .dealerStockExpand .table tbody tr.sxRow.open td.sxMore:before{display:block}
           }
-        `}</style><DealerTable wrapClass="dealerStockExpand" headers={canCreateSale?['Date','Challan No.','Chassis No.','Model','Battery Make','Colour','Action']:['Date','Challan No.','Chassis No.','Model','Battery Make','Colour']} rows={filteredStock} pageSize={35} rowProps={v=>({className:'sxRow'+(openStock[v.id??v.chassis_no]?' open':''),'aria-expanded':!!openStock[v.id??v.chassis_no],onClick:()=>setOpenStock(m=>({...m,[v.id??v.chassis_no]:!m[v.id??v.chassis_no]}))})} row={v=><><td className="sxKeep sxDate" data-label="Date">{formatDate(v.date)}</td><td className="sxKeep sxChallan" data-label="Challan No.">{v.challan_no||'—'}</td><td className="sxKeep sxChassis" data-label="Chassis No."><b>{v.chassis_no}</b><span className="sxChev">▾</span></td><td className="sxKeep sxModel" data-label="Model">{v.model_name}</td><td className="sxMore" data-label="Battery Make">{v.battery_maker||'—'}</td><td className="sxMore" data-label="Colour">{v.colour}</td>{canCreateSale&&<td className="sxMore" data-label="Action"><button type="button" className="btn primary" onClick={e=>{e.stopPropagation();startSaleFromStock({kind:'new',chassis_no:v.chassis_no})}}>Create Sale</button></td>}</>}/></>}
+        `}</style><DealerTable wrapClass="dealerStockExpand" headers={canSell?['Date','Challan No.','Chassis No.','Model','Battery Make','Colour','Action']:['Date','Challan No.','Chassis No.','Model','Battery Make','Colour']} rows={filteredStock} pageSize={35} rowProps={v=>({className:'sxRow'+(openStock[v.id??v.chassis_no]?' open':''),'aria-expanded':!!openStock[v.id??v.chassis_no],onClick:()=>setOpenStock(m=>({...m,[v.id??v.chassis_no]:!m[v.id??v.chassis_no]}))})} row={v=><><td className="sxKeep sxDate" data-label="Date">{formatDate(v.date)}</td><td className="sxKeep sxChallan" data-label="Challan No.">{v.challan_no||'—'}</td><td className="sxKeep sxChassis" data-label="Chassis No."><b>{v.chassis_no}</b><span className="sxChev">▾</span></td><td className="sxKeep sxModel" data-label="Model">{v.model_name}</td><td className="sxMore" data-label="Battery Make">{v.battery_maker||'—'}</td><td className="sxMore" data-label="Colour">{v.colour}</td>{canSell&&<td className="sxMore" data-label="Action"><button type="button" className="btn primary" onClick={e=>{e.stopPropagation();startSaleFromStock({kind:'new',chassis_no:v.chassis_no})}}>Create Sale</button></td>}</>}/></>}
 {tab==='old-stock' && canPendingFlow && <div className="dealerOldStockPage"><div className="dealerOldStockHead"><div><div className="dealerOldStockKicker">STOCK</div><h2>Old Rickshaw Stock</h2><p>Factory challan se dealer ko receive hue Old Rickshaw yahan dikhte hain.</p></div><button type="button" className="btn" onClick={()=>get('/dealer/old-rickshaws').then(setOldStock).catch(e=>setError(e.message))}>↻ Refresh</button></div>{oldSaleNotice&&<div className="muted" style={{margin:'0 0 10px',color:'#15803d',fontWeight:700}}>{oldSaleNotice}</div>}<div className="dealerOldStockGrid"><div className="dealerOldStockStat"><span>Unsold Stock</span><b>{unsoldOldStock.length}</b></div><div className="dealerOldStockStat"><span>Available</span><b>{unsoldOldStock.filter(v=>!v.pending_sale_id).length}</b></div><div className="dealerOldStockStat"><span>Pending Sale</span><b>{unsoldOldStock.filter(v=>v.pending_sale_id).length}</b></div></div><div className="card dealerOldStockCard"><div className="tablewrap dealerTable dealerOldStockTableWrap"><table className="table dealerOldStockTable"><thead><tr><th>Date</th><th>Vehicle No.</th><th>Model</th><th>Owner / Customer</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>{unsoldOldStock.map(v=><tr key={v.id}><td data-label="Date">{formatDate(v.date||v.sale_date)}</td><td data-label="Vehicle No."><b>{v.vehicle_reg_no||'—'}</b></td><td data-label="Model">{v.model_name||'—'}</td><td data-label="Owner / Customer">{v.owner_name||v.sold_to||'—'}</td><td data-label="Amount">{v.sale_amount?'₹ '+Number(v.sale_amount).toLocaleString('en-IN'):'—'}</td><td data-label="Status"><span className={'dealerOldStockStatus '+(String(v.status||'').toLowerCase()==='sold'?'sold':'available')}>{v.pending_sale_id?'PENDING SALE':String(v.status||'available').toUpperCase()}</span></td><td data-label="Action">{canOldRickshawSales&&!v.pending_sale_id?<button type="button" className="btn primary" onClick={()=>{setOldSaleNotice('');setOldSaleRow(v)}}>Create Sale</button>:<span className="muted">—</span>}</td></tr>)}{!unsoldOldStock.length&&<tr><td colSpan="7"><div className="dealerEmpty">No Old Rickshaw in stock.</div></td></tr>}</tbody></table></div></div>{oldSaleRow&&<OldRickshawSaleModal manual={isUnregistered} row={oldSaleRow} onClose={()=>setOldSaleRow(null)} onDone={(msg)=>{setOldSaleRow(null);setOldSaleNotice(msg);get('/dealer/old-rickshaws').then(setOldStock).catch(()=>{})}}/>}</div>}
-        {tab==='battery-stock' && <DealerTable headers={canCreateSale?['Date','Battery Maker','Battery No.','Reference','Action']:['Date','Battery Maker','Battery No.','Reference']} rows={filteredBatteryStock} pageSize={35} row={v=><><td data-label="Date">{formatDate(v.date)}</td><td data-label="Battery Maker">{v.battery_maker||'—'}</td><td data-label="Battery No."><b>{v.battery_no}</b></td><td data-label="Reference">{v.reference_no||'—'}</td>{canCreateSale&&<td data-label="Action"><button type="button" className="btn primary" onClick={()=>startSaleFromStock({kind:'battery',battery_no:String(v.battery_no||'').trim()})}>Create Sale</button></td>}</>}/>}
+        {tab==='battery-stock' && <DealerTable headers={canSell?['Date','Battery Maker','Battery No.','Reference','Action']:['Date','Battery Maker','Battery No.','Reference']} rows={filteredBatteryStock} pageSize={35} row={v=><><td data-label="Date">{formatDate(v.date)}</td><td data-label="Battery Maker">{v.battery_maker||'—'}</td><td data-label="Battery No."><b>{v.battery_no}</b></td><td data-label="Reference">{v.reference_no||'—'}</td>{canSell&&<td data-label="Action"><button type="button" className="btn primary" onClick={()=>startSaleFromStock({kind:'battery',battery_no:String(v.battery_no||'').trim()})}>Create Sale</button></td>}</>}/>}
         {tab==='challans' && <DealerTable headers={['Date','Challan No.','Chassis No.','Model','Destination']} rows={filteredChallans} pageSize={35} row={c=><><td data-label="Date">{formatDate(c.date)}</td><td data-label="Challan No.">{c.challan_no}</td><td data-label="Chassis No.">{c.chassis_no}</td><td data-label="Model">{c.product_name}</td><td data-label="Destination">{c.destination}</td></>}/>}
-        {tab==='all-receipt' && <DealerAllReceiptsPage dealer={dealer} canCreate={canCashBook} />}
+        {tab==='all-receipt' && <DealerAllReceiptsPage dealer={dealer} canCreate={canCashBook && show('receipt-create')} />}
         {tab==='all-customers' && <DealerAllCustomersPage />}
         {tab==='handover-create' && <DealerHandoverCreatePage />}
         {!['cashbook','receipt-create','repair-receipt','expenses-create','handover-create','cash-handover','all-receipt','all-customers','purchases','payments','ledger','pending-sales','balance-pending','stock','old-stock','battery-stock','challans','invoices','loan-status','seized-vehicles'].includes(tab) && tab!=='dashboard' && <div className="dealerPanel"><div className="dealerPanelHead"><div><h3>{dealerHeaderSections.flatMap(s=>s.items).find(x=>x[0]===tab)?.[1] || 'Dealer Module'}</h3><p>This module is available from the top header.</p></div></div><div className="dealerEmpty">Module screen ready — records will appear here.</div></div>}
         {tab==='seized-vehicles' && <div className="dealerPage"><div className="dealerPanel" style={{marginBottom:14}}><div className="dealerPanelHead"><div><h3>Seized Vehicles</h3><p>Vehicles physically parked at your dealer. CHFPL will release them for sale when applicable.</p></div><span className="pill d">HOLD</span></div>{!seizedVehicles.length?<div className="dealerEmpty">No seized vehicles are currently parked at this dealer.</div>:<div className="tablewrap dealerTable"><table className="table"><thead><tr><th>Repo Date</th><th>Loan</th><th>Vehicle</th><th>Model</th><th>Colour</th><th>Battery</th><th>RC</th><th>Charger</th><th>Status</th></tr></thead><tbody>{seizedVehicles.map(v=>{const loan=v.loan_applications||{};const customer=loan.customer_profiles||{};return <tr key={v.id}><td>{formatDate(v.repo_date)}</td><td><b>{loan.loan_account_no||loan.application_no||'—'}</b><div className="muted">{customer.full_name||'—'}</div></td><td><b>{v.vehicle_no||'—'}</b></td><td>{v.model_name||loan.grd_model_name||'—'}</td><td>{v.colour||'—'}</td><td>{v.battery_available?v.battery_no||'Yes':'No'}</td><td>{v.rc_available?'Yes':'No'}</td><td>{v.charger_available?'Yes':'No'}</td><td><span className="pill d">HOLD</span></td></tr>})}</tbody></table></div>}</div></div>}
       </>}
-      </>}
+      </>)}
     </main>
-    <ChatWidget open={chatOpen} onOpenChange={setChatOpen} />
+    {show('chat') && <ChatWidget open={chatOpen} onOpenChange={setChatOpen} />}
   </div>);
 }
 
-function DealerDashboard({dealerName,stockCount,challanCount,invoiceCount,loanCount,latest,onNewLoan,onOpen,canCashBook,canCreateSale,cashPos}) {
+function DealerDashboard({dealerName,stockCount,challanCount,invoiceCount,loanCount,latest,onNewLoan,onOpen,canCashBook,canCreateSale,cashPos,show}) {
   const cash = cashPos ? '₹ '+Number(cashPos.cash_at_dealer||0).toLocaleString('en-IN',{maximumFractionDigits:2}) : '—';
   const actions = [
-    {icon:'＋', label:'New Loan', onClick:onNewLoan, show:true},
-    {icon:'🛻', label:'Create Sale', onClick:()=>onOpen('create-sale'), show:!!canCreateSale},
-    {icon:'🧾', label:'Create Receipt', onClick:()=>onOpen('receipt-create'), show:!!canCashBook},
-    {icon:'💸', label:'Shop Expense', onClick:()=>onOpen('expenses-create'), show:!!canCashBook},
-  ].filter(a=>a.show);
+    {icon:'＋', key:'newloan', label:'New Loan', onClick:onNewLoan, show:true},
+    {icon:'🛻', key:'create-sale', label:'Create Sale', onClick:()=>onOpen('create-sale'), show:!!canCreateSale},
+    {icon:'🧾', key:'receipt-create', label:'Create Receipt', onClick:()=>onOpen('receipt-create'), show:!!canCashBook},
+    {icon:'💸', key:'expenses-create', label:'Shop Expense', onClick:()=>onOpen('expenses-create'), show:!!canCashBook},
+  ].filter(a=>a.show && show(a.key));
   const stats = [
     ...(canCashBook ? [{key:'cashbook', icon:'💰', label:'Cash in Hand', value:cash, hero:true}] : []),
     {key:'stock', icon:'📦', label:'New Stock', value:stockCount ?? 0},
     {key:'challans', icon:'🚚', label:'Delivery Challans', value:challanCount ?? 0},
     {key:'invoices', icon:'🧾', label:'Tax Invoices', value:invoiceCount ?? 0},
     {key:'loan-status', icon:'🏦', label:'Loan Applications', value:loanCount ?? 0},
-  ];
+  ].filter(c=>show(c.key));
   return <div className="dealerPage dbx">
     <style>{`
       .dbx{display:grid;gap:16px}
@@ -625,8 +646,8 @@ function DealerDashboard({dealerName,stockCount,challanCount,invoiceCount,loanCo
 
     <div className="dbxActions">
       {actions.map(a=><button key={a.label} type="button" className="dbxAct" onClick={a.onClick}><i>{a.icon}</i><span>{a.label}</span></button>)}
-      <button type="button" className="dbxAct dbxMob" onClick={()=>onOpen('all-customers')}><i>👥</i><span>All Customers</span></button>
-      <button type="button" className="dbxAct dbxMob" onClick={()=>onOpen('all-receipt')}><i>🧾</i><span>All Receipt</span></button>
+      {show('all-customers') && <button type="button" className="dbxAct dbxMob" onClick={()=>onOpen('all-customers')}><i>👥</i><span>All Customers</span></button>}
+      {show('all-receipt') && <button type="button" className="dbxAct dbxMob" onClick={()=>onOpen('all-receipt')}><i>🧾</i><span>All Receipt</span></button>}
     </div>
 
     <div className="dbxStats">

@@ -1,4 +1,5 @@
 'use client';
+import { DEALER_MENU_GROUPS, dealerShows, setDealerShows } from '../lib/dealerMenu';
 import { useEffect, useState } from 'react';
 import { get, post, put, del, getToken } from '../lib/api';
 import { STATE_NAMES, stateCodeFor } from '../lib/states';
@@ -102,7 +103,6 @@ function LogoUploadField({ umrnCode }) {
   );
 }
 
-const modsOf = (d) => (Array.isArray(d?.portal_modules) ? d.portal_modules : String(d?.portal_modules || '').split(',')).map((x) => String(x).replace(/[{}"\[\]]/g, '').trim()).filter(Boolean);
 
 export function DealerPage() {
   const [dealers, setDealers] = useState([]);
@@ -201,25 +201,15 @@ export function DealerPage() {
               <Field label="Blocked" type="checkbox" value={form.blocked} onChange={(v) => setForm({ ...form, blocked: v })} />
               <Field label="Allow Purchase / Customer Invoice" type="checkbox" value={form.purchase_access && form.registration_type !== 'unregistered'} disabled={form.registration_type === 'unregistered'} onChange={(v) => setForm({ ...form, purchase_access: form.registration_type === 'unregistered' ? false : v })} />
               <div className="field" style={{gridColumn:'1/-1'}}>
-                <label>Dealer Portal Permissions</label>
-                <div className="dealerPerms">
-                  {[
-                    ['battery-withdrawal','Battery Withdrawal'],
-                    ['battery-swap','Battery Swap / Exchange'],
-                    ['battery-addition','Battery Fit to Rickshaw'],
-                    ['purchase-portal','Purchases / Customer Invoice'],
-                    ['cashbook','Cash Book'],
-                    ['loan-status','Loan Status'],
-                    ['old-rickshaw-sales','Old Rickshaw Sale'],
-                    ['repair-receipt','Repair Payment Receipt'],
-                  ].map(([key,label])=>{
-                    return <label key={key}>
-                      <input type="checkbox" checked={modsOf(form).includes(key)} onChange={e=>{
-                        const a=new Set(modsOf(form)); e.target.checked?a.add(key):a.delete(key); setForm({...form,portal_modules:[...a]});
-                      }}/> {label}
-                    </label>;
-                  })}
-                </div>
+                <label>Dealer Portal Permissions (tick = dealer ko dikhega)</label>
+                {DEALER_MENU_GROUPS.map(([group,items])=><div key={group}>
+                  <div className="muted" style={{fontSize:11,fontWeight:800,marginTop:4}}>{group}</div>
+                  <div className="dealerPerms">
+                    {items.map(([key,label])=><label key={key}>
+                      <input type="checkbox" checked={dealerShows(form.portal_modules,key)} onChange={e=>setForm({...form,portal_modules:setDealerShows(form.portal_modules,key,e.target.checked)})}/> {label}
+                    </label>)}
+                  </div>
+                </div>)}
               </div>
               <Field label="Dealer Login ID" name="dealer_login_id" autoComplete="off" value={form.login_id} onChange={(v) => setForm({ ...form, login_id: v })} />
               <Field label="Dealer Password" name="dealer_new_password" type="password" autoComplete="new-password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} />
